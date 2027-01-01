@@ -20,6 +20,7 @@
     signature: "Digital Signature",
     audit: "Audit Trail Viewer",
   };
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const fmtMoney = (n) => `$${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   // Register Service Worker for offline-safe mode
@@ -122,12 +123,13 @@
       ? pending
           .map(
             (inv) => `
-          <div class="m-card" data-inv-id="${inv.id}" style="cursor:pointer">
+          <div class="m-card" data-inv-id="${esc(inv.id)}" style="cursor:pointer">
             <div class="m-section-head">
-              <strong>${inv.id}</strong>
+              <strong>${esc(inv.id)}</strong>
               <span class="m-badge ${inv.status}">${inv.status}</span>
             </div>
-            <div class="muted" style="margin:4px 0">${inv.vendor} · <strong>${fmtMoney(inv.amount)}</strong></div>
+            <div class="muted" style="margin:4px 0">${esc(inv.vendor)} · <strong>${fmtMoney(inv.amount)}</strong></div>
+            ${inv.bank_alert ? `<div><strong>⚠ ${esc(inv.bank_alert)}</strong></div>` : ""}
             <div style="font-size:0.74rem;color:var(--accent)">Tap to review details &amp; sign →</div>
           </div>`
           )
@@ -158,19 +160,20 @@
     const latest = logs[logs.length - 1] || { entropy: "—", signals: [], wipe_marker: "NONE" };
 
     $("m-invoice-detail-card").innerHTML = `
-      <div class="m-section-head"><h2>${inv.id}</h2><span class="m-badge ${inv.status}">${inv.status}</span></div>
-      <div class="m-kv"><span>Vendor</span><strong>${inv.vendor}</strong></div>
-      <div class="m-kv"><span>Vendor ID</span><code>${inv.vendor_id || "—"}</code></div>
-      <div class="m-kv"><span>Amount</span><strong>${fmtMoney(inv.amount)} ${inv.currency}</strong></div>
+      <div class="m-section-head"><h2>${esc(inv.id)}</h2><span class="m-badge ${inv.status}">${inv.status}</span></div>
+      <div class="m-kv"><span>Vendor</span><strong>${esc(inv.vendor)}</strong></div>
+      <div class="m-kv"><span>Vendor ID</span><code>${esc(inv.vendor_id || "—")}</code></div>
+      <div class="m-kv"><span>Amount</span><strong>${fmtMoney(inv.amount)} ${esc(inv.currency)}</strong></div>
       <div class="m-kv"><span>Vendor Risk</span><strong>${risk ? `${risk.risk_score}/100 (${risk.risk_tier})` : "—"}</strong></div>
-      <div class="m-kv"><span>SHA-256 Hash</span><code>${(inv.hash || "").slice(0, 24)}…</code></div>`;
+      <div class="m-kv"><span>SHA-256 Hash</span><code>${(inv.hash || "").slice(0, 24)}…</code></div>
+      ${inv.bank_alert ? `<div class="m-kv"><span>Bank check</span><strong>⚠ ${esc(inv.bank_alert)}</strong></div>` : ""}`;
 
     $("m-signals-card").innerHTML = `
       <h3>CryptaSentinel &amp; MuhayminLock</h3>
-      <div class="m-kv"><span>Shannon Entropy</span><strong>${latest.entropy} bits/byte</strong></div>
+      <div class="m-kv"><span>Shannon Entropy</span><strong>${esc(latest.entropy)} bits/byte</strong></div>
       <div class="m-kv"><span>Wipe Marker</span><strong>${latest.wipe_marker}</strong></div>
       <div style="margin-top:8px">
-        ${(latest.signals || []).map((s) => `<span class="m-chip">${s}</span>`).join("") || `<span class="muted">No anomaly signals recorded.</span>`}
+        ${(latest.signals || []).map((s) => `<span class="m-chip">${esc(s)}</span>`).join("") || `<span class="muted">No anomaly signals recorded.</span>`}
       </div>`;
 
     $("m-decision-summary").textContent = `${inv.id} — ${inv.vendor} (${fmtMoney(inv.amount)}) [${inv.status}]`;
@@ -281,8 +284,13 @@
     let sig = "";
     try {
       const res = await fetch(
-        `/cfo/sign-helper?invoice_id=${encodeURIComponent(state.selectedInvoice.id)}&decision=${encodeURIComponent(state.chosenDecision)}&cfo_id=${encodeURIComponent(cfoId)}`
+        `/cfo/sign-helper?invoice_id=${encodeURIComponent(state.selectedInvoice.id)}&decision=${encodeURIComponent(state.chosenDecision)}`,
+        { headers: state.token ? { Authorization: `Bearer ${state.token}` } : {} }
       );
+      if (res.status === 401 || res.status === 403) {
+        showSigStatus("Sign in as CFO or Admin (MFA) to sign this decision.", "CRITICAL");
+        return null;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const h = await res.json();
       sig = h.signature;
@@ -431,7 +439,7 @@
         return `
         <div class="m-card">
           <div class="m-section-head">
-            <strong>${r.invoice_id}</strong>
+            <strong>${esc(r.invoice_id)}</strong>
             <span class="m-badge ${r.wipe_marker === "NONE" ? "PAID_VERIFIED" : "HARD_LOCK"}">${r.wipe_marker}</span>
           </div>
           <div class="m-kv"><span>Receipt SHA-256</span><code>${r.sha256.slice(0, 22)}…</code></div>
