@@ -26,9 +26,9 @@ def inv(invoice_id, account=OLD, amount=900, **extra):
 
 
 def signed_in(app):
-    """TestClient with a CFO session."""
+    """TestClient with a Finance session (only Finance uploads)."""
     c = TestClient(app)
-    c.headers.update(auth_headers(c))
+    c.headers.update(auth_headers(c, "Finance"))
     return c
 
 

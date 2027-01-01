@@ -58,7 +58,7 @@ def test_token_role_claim_is_not_trusted(client):
     assert decide(client, {"Authorization": f"Bearer {forged}"}).status_code == 403
 
 
-@pytest.mark.parametrize("role,expected", [("Finance", 200), ("CFO", 200), ("Compliance", 403), ("Admin", 403)])
+@pytest.mark.parametrize("role,expected", [("Finance", 200), ("CFO", 403), ("Compliance", 403), ("Admin", 403)])
 def test_upload_and_analyze_permissions(client, role, expected):
     h = login(client, role)
     body = json.dumps({"invoice_id": "R-1", "vendor_id": "VENDOR-001", "amount": 10})
