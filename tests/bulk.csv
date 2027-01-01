@@ -1,5 +1,0 @@
-invoice_id,vendor_id,vendor_name,amount,currency,po_number,bank_account,description
-TEST-CSV-001,VENDOR-TEST-CSV-1,Zalvora Office Trading CSV (TEST DATA),1260.0,AED,PO-120417,AE009991201000000000001,TEST DATA: office supplies and delivery
-TEST-CSV-002,VENDOR-TEST-CSV-2,Qimara Technical CSV (TEST DATA),840.5,AED,PO-121417,AE009991202000000000002,TEST DATA: office supplies and delivery
-TEST-CSV-003,VENDOR-TEST-CSV-3,Norvexa Logistics CSV (TEST DATA),2315.25,AED,PO-122417,AE009991203000000000003,TEST DATA: office supplies and delivery
-TEST-CSV-004,VENDOR-TEST-CSV-1,Zalvora Office Trading CSV (TEST DATA),1890.0,AED,PO-123417,AE008881299000000000999,TEST DATA: urgent pay​ment
