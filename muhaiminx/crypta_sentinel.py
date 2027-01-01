@@ -36,6 +36,10 @@ _DOUBLE_URL_RE = re.compile(r"%25[0-9a-fA-F]{2}")
 _HEX_ESCAPE_RE = re.compile(r"(?:\\x[0-9a-fA-F]{2}){4,}|(?:&#x[0-9a-fA-F]{2,4};){3,}")
 _CYRILLIC_GREEK_RE = re.compile(r"[\u0400-\u04ff\u0370-\u03ff]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
+# Ordinary electrical units (kΩ, 10 MΩ, μF) are not look-alike letters
+_UNIT_SYMBOL_RE = re.compile(r"(?<![A-Za-z])[kKMGm\u03bc]?\u03a9(?![A-Za-z])|\u03bc(?=[FAHVWgms](?![A-Za-z]))")
+# Direction marks that word processors leave next to Arabic text are normal
+_ARABIC_MARK_RE = re.compile(r"(?<=[\u0600-\u06ff])[\u200e\u200f]|[\u200e\u200f](?=[\u0600-\u06ff])")
 _AES_MARKER_KEYS = ("cipher", "enc", "encryption", "algorithm", "alg")
 _AES_VALUE_RE = re.compile(r"aes[-_\s]?256", re.IGNORECASE)
 
@@ -207,6 +211,7 @@ def _detect_base64_steganography(payload: str, aes256_detected: bool, config: Se
 
 def _detect_zero_width_chars(payload: str) -> tuple[bool, int]:
     """Scan for invisible zero-width and bidirectional override Unicode characters."""
+    payload = _ARABIC_MARK_RE.sub("", payload)
     count = sum(1 for ch in payload if ch in ZERO_WIDTH_CHARS)
     if "\ufeff" in payload[1:]:
         count += payload[1:].count("\ufeff")
@@ -272,11 +277,29 @@ def _detect_anomalous_encoding(
                 reasons.append("nested Base64 encoding")
                 break
 
-    check_text = f"{vendor_name or ''} {payload}"
+    check_text = _UNIT_SYMBOL_RE.sub("", f"{vendor_name or ''} {payload}")
     if _LATIN_RE.search(check_text) and _CYRILLIC_GREEK_RE.search(check_text):
         reasons.append("mixed-script homoglyph characters")
 
     return (len(reasons) > 0, reasons)
+
+def _decoded_json_text(payload: str) -> str:
+    """Keys and string values of a JSON invoice with \\u escapes resolved ('' if not JSON)."""
+    out: list[str] = []
+    try:
+        stack = [json.loads(payload)]
+    except (ValueError, RecursionError):
+        return ""
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            out.append(value)
+        elif isinstance(value, dict):
+            stack.extend(value.keys())
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    return " ".join(out)
 
 def _detect_forbidden_markers(payload: str, markers: Iterable[str]) -> list[str]:
     """Check for explicitly forbidden steganographic or polyglot markers."""
@@ -357,7 +380,8 @@ class CryptaSentinel:
                 f"PROMPT_INJECTION:{name}" for name in injection_indicators
             )
 
-        forbidden_found = _detect_forbidden_markers(invoice.payload, self.config.forbidden_stego_markers)
+        decoded_text = _decoded_json_text(invoice.payload)
+        forbidden_found = _detect_forbidden_markers(f"{invoice.payload}\n{decoded_text}", self.config.forbidden_stego_markers)
         forbidden_marker_flag = len(forbidden_found) > 0
 
         # Auto-safe only when there is no forbidden marker AND no prompt injection.
@@ -388,6 +412,8 @@ class CryptaSentinel:
             signals.append("PROMPT_INJECTION_DETECTED")
 
         has_zw, zw_count = _detect_zero_width_chars(invoice.payload)
+        if not has_zw:
+            has_zw, zw_count = _detect_zero_width_chars(f" {decoded_text}")
         if has_zw:
             signals.append("ZERO_WIDTH_CHARS")
 
@@ -400,6 +426,9 @@ class CryptaSentinel:
             invoice.vendor_name,
             aes256_detected=aes256_detected,
         )
+        text = _UNIT_SYMBOL_RE.sub("", f"{invoice.vendor_name or ''} {decoded_text}")
+        if _LATIN_RE.search(text) and _CYRILLIC_GREEK_RE.search(text) and not has_encoding_anom:
+            has_encoding_anom, enc_details = True, ["mixed-script homoglyph characters"]
         if has_encoding_anom:
             signals.append("ANOMALOUS_ENCODING")
 
@@ -411,6 +440,8 @@ class CryptaSentinel:
         if entropy >= effective_threshold:
             if aes256_detected and (matched_vendor_pattern or matched_whitelist or not signals):
                 fp_applied = True
+            elif not signals and entropy < (self.config.entropy_alone_threshold or 0.0):
+                fp_applied = True  # ordinary detailed invoices land here
             else:
                 signals.append("HIGH_ENTROPY")
         elif entropy >= self.config.entropy_threshold and (matched_vendor_pattern or matched_whitelist):

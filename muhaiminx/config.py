@@ -62,7 +62,9 @@ REQUIRED_RULE_CONSTRAINTS: frozenset[str] = frozenset(
 class SentinelConfig:
     """Layer 1 (CryptaSentinel) detection thresholds and whitelists."""
 
-    entropy_threshold: float = 4.9
+    entropy_threshold: float = 4.9  # counts when another signal agrees
+    # Higher bar when entropy is the only thing wrong. None = no higher bar (the web app sets one).
+    entropy_alone_threshold: float | None = None
     safe_vendor_entropy_threshold: float = 5.6
     high_entropy_aes_threshold: float = 7.2
     min_base64_blob_length: int = 64

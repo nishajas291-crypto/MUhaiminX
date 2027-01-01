@@ -45,7 +45,12 @@ from .models import (
 )
 from .muhaymin_lock import MuhayminLock, sign_payload
 
+from .bank_check import bank_change_note, extract_accounts, normalize_account
+
 __all__ = [
+    "bank_change_note",
+    "extract_accounts",
+    "normalize_account",
     "ALLOWED_AGENT_ACTIONS",
     "ALLOWED_TOOLS",
     "AgentPlanner",

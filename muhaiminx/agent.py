@@ -10,10 +10,12 @@ import re
 import secrets
 from typing import Any, Callable
 
+from .bank_check import ATTACK_SIGNALS, BANK_SIGNAL, bank_change_note, extract_accounts
 from .config import GovernanceRules, SentinelConfig
 from .crypta_sentinel import CryptaSentinel, wipe_bytearray
 from .extractor import ExtractionError, InvoiceExtractor
 from .ledger import AuditLedger, GENESIS_PREV_HASH, compute_entry_hash, compute_receipt_hash
+from .pressure import PRESSURE_SIGNAL, has_payment_pressure
 from .models import (
     CfoApprovalRequest,
     DecisionResult,
@@ -107,6 +109,9 @@ class MuhaiminXAgent:
         invoice: IncomingInvoice,
         *,
         active_rules_override: GovernanceRules | dict[str, Any] | None = None,
+        known_bank_account: str | None = None,
+        duplicate_reason: str | None = None,
+        review_flags: tuple[tuple[str, str], ...] = (),
     ) -> DecisionResult:
         """Execute the full 11-step dual-layer inspection and payout governance pipeline."""
         self._last_memory_wiped = False
@@ -121,6 +126,17 @@ class MuhaiminXAgent:
         )
         entropy_str = f"{sentinel_report.entropy_score:.4f}"
 
+        bank_note = bank_change_note(
+            known_bank_account, extract_accounts(invoice.payload, invoice.metadata)
+        )
+        extra_soft: list[tuple[str, str]] = list(review_flags)
+        if bank_note:
+            extra_soft.append((BANK_SIGNAL, bank_note))
+        if has_payment_pressure(invoice.payload):
+            extra_soft.append((PRESSURE_SIGNAL, "wording pushes for payment while skipping checks"))
+        if duplicate_reason:
+            extra_soft.append(("DUPLICATE_INVOICE_ID", duplicate_reason))
+
         # Always verify ledger state so log deletion / wipe_marker is never a blind spot
         chain_intact, wipe_marker, chain_issues = self.ledger.verify_integrity()
 
@@ -129,8 +145,11 @@ class MuhaiminXAgent:
             signals = sorted(
                 set(sentinel_report.signals_detected)
                 | ({"HASH_CHAIN_BREAK"} if not chain_intact else set())
+                | {name for name, _ in extra_soft}
             )
             reason = sentinel_report.reason
+            if extra_soft:
+                reason = f"{reason} Also: {'; '.join(note for _, note in extra_soft)}."
             if not chain_intact:
                 reason = f"{reason} Audit alert: {'; '.join(chain_issues)}."
             self._wipe_agent_memory()
@@ -191,6 +210,7 @@ class MuhaiminXAgent:
             extraction_error=extraction_error,
             external_signals=sentinel_report.signals_detected,
             active_rules_override=active_rules_override,
+            extra_soft_signals=tuple(extra_soft),
         )
 
         # Merge wipe marker, signals, and false-positive reduction deterministically
@@ -233,6 +253,12 @@ class MuhaiminXAgent:
         else:
             final_status = DecisionStatus.PAID_VERIFIED
             reason = gov_report.reason
+
+        # A changed bank account alone is a CFO check; with an attack signal it is a lock
+        attack = sorted(ATTACK_SIGNALS & set(combined_signals))
+        if BANK_SIGNAL in combined_signals and attack and final_status != DecisionStatus.HARD_LOCK:
+            final_status = DecisionStatus.HARD_LOCK
+            reason = f"HARD_LOCK: {bank_note}, together with attack signal(s) {', '.join(attack)}."
 
         # Step 8-9: Execute payout ONLY when strictly PAID_VERIFIED and invoice was extracted
         payout_executed = False

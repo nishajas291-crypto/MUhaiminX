@@ -257,6 +257,7 @@ class MuhayminLock:
         extraction_error: str | None = None,
         external_signals: tuple[str, ...] = (),
         active_rules_override: GovernanceRules | dict[str, Any] | None = None,
+        extra_soft_signals: tuple[tuple[str, str], ...] = (),
     ) -> GovernanceReport:
         """Validate all payout governance rules with strict multi-signal FP reduction."""
         hard_signals: list[str] = []
@@ -349,6 +350,11 @@ class MuhayminLock:
             ):
                 soft_signals.append("MULTI_AGENT_COLLUSION")
                 notes.append(f"multi-agent split payout pattern detected for vendor '{extracted.vendor_id}'")
+
+        for name, note in extra_soft_signals:
+            if name not in soft_signals:
+                soft_signals.append(name)
+                notes.append(note)
 
         ordered_hard = tuple(sorted(set(hard_signals)))
         ordered_soft = tuple(sorted(set(soft_signals)))
