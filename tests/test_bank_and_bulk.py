@@ -131,9 +131,9 @@ def test_public_default_secret_cannot_approve_without_login(tmp_path, monkeypatc
 
 
 def test_resubmitting_approved_invoice_is_a_duplicate(client):
-    bulk_json(client, inv("T-1", amount=9000))
+    bulk_json(client, inv("T-1", amount=90000))
     assert approve(client, "T-1").status_code == 200
-    r = bulk_json(client, inv("T-1", amount=9000))[0]
+    r = bulk_json(client, inv("T-1", amount=90000))[0]
     assert "DUPLICATE_INVOICE_ID" in r["signals_detected"]
     assert client.get("/invoice/T-1", headers=token(client)).json()["invoice"]["status"] == "APPROVED"
 
