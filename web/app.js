@@ -10,6 +10,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const fmtMoney = (n) => `$${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const shortHash = (h) => (h ? `${h.slice(0, 10)}…${h.slice(-6)}` : "—");
   const fmtTime = (t) => (t ? new Date(t).toLocaleString() : "—");
@@ -27,7 +28,7 @@
   function showToast(title, msg, severity = "INFO") {
     const el = document.createElement("div");
     el.className = `toast ${severity}`;
-    el.innerHTML = `<strong>${title}</strong><div class="muted">${msg}</div>`;
+    el.innerHTML = `<strong>${esc(title)}</strong><div class="muted">${esc(msg)}</div>`;
     $("toast-container").appendChild(el);
     setTimeout(() => el.remove(), 5000);
   }
@@ -59,7 +60,7 @@
     const canApprove = state.role === "CFO" || state.role === "Admin";
     $("role-permission-banner").textContent = state.user
       ? `Signed in as ${state.user.display_name} (${state.user.role}). ${canApprove ? "Payout approvals enabled." : "Read-only approval mode for your role."}`
-      : `Previewing role: ${state.role}. ${canApprove ? "Sign in with CFO MFA or use signed HMAC helper to approve." : "Approvals restricted to CFO / Admin."}`;
+      : `Previewing role: ${state.role}. ${canApprove ? "Sign in with CFO MFA to approve." : "Approvals restricted to CFO / Admin."}`;
     $("login-modal-btn").textContent = state.user ? `${state.user.role} (Signed In)` : "Sign In (MFA)";
   }
   $("role-switcher").addEventListener("change", (e) => {
@@ -128,11 +129,11 @@
     });
     const pathD = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
     const thY = h - pad - (4.9 / maxY) * (h - pad * 2);
-    const safeY = h - pad - (5.6 / maxY) * (h - pad * 2);
+    const safeY = h - pad - (4.9 / maxY) * (h - pad * 2);
     box.innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" width="100%" height="190">
         <line x1="${pad}" y1="${thY}" x2="${w - pad}" y2="${thY}" stroke="#f59e0b" stroke-dasharray="4 4" stroke-width="1"/>
-        <text x="${w - pad - 2}" y="${thY - 4}" fill="#f59e0b" font-size="9" text-anchor="end">4.9 threshold</text>
+        <text x="${w - pad - 2}" y="${thY - 4}" fill="#f59e0b" font-size="9" text-anchor="end">4.9 (5.6 alone)</text>
         <line x1="${pad}" y1="${safeY}" x2="${w - pad}" y2="${safeY}" stroke="#22c55e" stroke-dasharray="4 4" stroke-width="1"/>
         <text x="${w - pad - 2}" y="${safeY - 4}" fill="#22c55e" font-size="9" text-anchor="end">5.6 safe vendor</text>
         <path d="${pathD}" fill="none" stroke="#38bdf8" stroke-width="2.5"/>
@@ -152,7 +153,7 @@
         (e) => `
       <div style="margin-bottom:9px">
         <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:3px">
-          <span>${e.label}</span><strong>${e.value}</strong>
+          <span>${esc(e.label)}</span><strong>${e.value}</strong>
         </div>
         <div style="background:var(--surface-2);border-radius:6px;height:10px;overflow:hidden">
           <div style="width:${(e.value / max) * 100}%;height:100%;background:${colorFn(e.label)}"></div>
@@ -206,8 +207,8 @@
     $("recent-invoices-tbody").innerHTML = state.invoices
       .slice(0, 8)
       .map(
-        (inv) => `<tr data-inv="${inv.id}">
-          <td><strong>${inv.id}</strong></td><td>${inv.vendor}</td><td>${fmtMoney(inv.amount)}</td>
+        (inv) => `<tr data-inv="${esc(inv.id)}">
+          <td><strong>${esc(inv.id)}</strong></td><td>${esc(inv.vendor)}</td><td>${fmtMoney(inv.amount)}</td>
           <td><span class="status-badge status-${inv.status}">${inv.status}</span></td>
         </tr>`
       )
@@ -230,10 +231,10 @@
     $("anomalies-tbody").innerHTML = rows
       .map((a) => {
         const pct = Math.min(100, (parseFloat(a.entropy) / 8) * 100);
-        const sigs = a.signals.length ? a.signals.map((s) => `<span class="signal-chip">${s}</span>`).join("") : `<span class="muted">clean</span>`;
-        return `<tr data-inv="${a.invoice_id}">
-          <td>#${a.seq}</td><td><strong>${a.invoice_id}</strong></td>
-          <td>${a.entropy}<span class="entropy-bar"><span class="entropy-fill" style="width:${pct}%"></span></span></td>
+        const sigs = a.signals.length ? a.signals.map((s) => `<span class="signal-chip">${esc(s)}</span>`).join("") : `<span class="muted">clean</span>`;
+        return `<tr data-inv="${esc(a.invoice_id)}">
+          <td>#${a.seq}</td><td><strong>${esc(a.invoice_id)}</strong></td>
+          <td>${esc(a.entropy)}<span class="entropy-bar"><span class="entropy-fill" style="width:${pct}%"></span></span></td>
           <td>${sigs}</td>
           <td><span class="status-badge ${a.wipe_marker === "NONE" ? "status-PAID_VERIFIED" : "status-HARD_LOCK"}">${a.wipe_marker}</span></td>
           <td><code>${shortHash(a.entry_hash)}</code></td>
@@ -264,18 +265,19 @@
             (inv) => `
           <div class="approval-card">
             <div class="approval-top">
-              <strong>${inv.id} — ${inv.vendor}</strong>
+              <strong>${esc(inv.id)} — ${esc(inv.vendor)}</strong>
               <span class="status-badge status-${inv.status}">${inv.status}</span>
             </div>
-            <div class="muted">Amount: <strong>${fmtMoney(inv.amount)}</strong> · Vendor ID: ${inv.vendor_id || "—"}</div>
+            <div class="muted">Amount: <strong>${fmtMoney(inv.amount)}</strong> · Vendor ID: ${esc(inv.vendor_id || "—")}</div>
+            ${inv.bank_alert ? `<div><strong>⚠ ${esc(inv.bank_alert)}</strong></div>` : ""}
             <div class="approval-actions">
               ${
                 canApprove
-                  ? `${inv.status !== "HARD_LOCK" ? `<button class="btn-ok btn-sm" data-act="APPROVED" data-id="${inv.id}">✓ Sign &amp; Approve</button>` : `<span class="muted">Locked — Reject only</span>`}
-                     <button class="btn-danger btn-sm" data-act="REJECTED" data-id="${inv.id}">✕ Reject</button>`
+                  ? `${inv.status !== "HARD_LOCK" ? `<button class="btn-ok btn-sm" data-act="APPROVED" data-id="${esc(inv.id)}">✓ Sign &amp; Approve</button>` : `<span class="muted">Locked — Reject only</span>`}
+                     <button class="btn-danger btn-sm" data-act="REJECTED" data-id="${esc(inv.id)}">✕ Reject</button>`
                   : `<span class="muted">Switch to CFO/Admin to sign decision</span>`
               }
-              <button class="btn-ghost btn-sm" data-inspect="${inv.id}">Inspect Trail</button>
+              <button class="btn-ghost btn-sm" data-inspect="${esc(inv.id)}">Inspect Trail</button>
             </div>
           </div>`
           )
@@ -287,7 +289,11 @@
         const invId = btn.dataset.id;
         const decision = btn.dataset.act;
         const cfoId = state.user?.sub || "USR-CFO-01";
-        const helper = await fetch(`/cfo/sign-helper?invoice_id=${encodeURIComponent(invId)}&decision=${decision}&cfo_id=${encodeURIComponent(cfoId)}`).then((r) => r.json());
+        const helperRes = await fetch(`/cfo/sign-helper?invoice_id=${encodeURIComponent(invId)}&decision=${decision}`, {
+          headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+        });
+        if (!helperRes.ok) return showToast("Sign In Required", "Sign in as CFO or Admin (MFA) to sign this decision.", "CRITICAL");
+        const helper = await helperRes.json();
         const headers = { "Content-Type": "application/json" };
         if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
         const res = await fetch("/cfo/approve", {
@@ -308,7 +314,7 @@
     if (approvalsList) {
       $("approvals-tbody").innerHTML = approvalsList
         .map(
-          (a) => `<tr><td>#${a.seq}</td><td>${a.invoice_id}</td><td>${a.cfo_id}</td>
+          (a) => `<tr><td>#${a.seq}</td><td>${esc(a.invoice_id)}</td><td>${esc(a.cfo_id)}</td>
             <td><span class="status-badge status-${a.decision}">${a.decision}</span></td>
             <td><code>${shortHash(a.signature)}</code></td><td>${fmtTime(a.timestamp)}</td></tr>`
         )
@@ -319,7 +325,7 @@
   function renderVendors(vendors) {
     $("vendors-tbody").innerHTML = vendors
       .map(
-        (v) => `<tr data-vid="${v.vid}"><td><strong>${v.vid}</strong></td><td>${v.vname}</td>
+        (v) => `<tr data-vid="${esc(v.vid)}"><td><strong>${esc(v.vid)}</strong></td><td>${esc(v.vname)}</td>
           <td>${v.cnt}</td><td>${fmtMoney(v.total)}</td><td>${v.reviews}</td>
           <td>${v.hard_locks > 0 ? `<span class="status-badge status-HARD_LOCK">${v.hard_locks}</span>` : "0"}</td></tr>`
       )
@@ -351,14 +357,14 @@
         </svg>
       </div>
       <div>
-        <h3 style="margin:0 0 6px">${r.vendor_name} <span class="muted">(${r.vendor_id})</span></h3>
+        <h3 style="margin:0 0 6px">${esc(r.vendor_name)} <span class="muted">(${esc(r.vendor_id)})</span></h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
           <span class="status-badge tier-${r.risk_tier}">${r.risk_tier} RISK</span>
           ${r.whitelisted ? `<span class="status-badge status-PAID_VERIFIED">WHITELISTED</span>` : ""}
           ${r.blacklisted ? `<span class="status-badge status-HARD_LOCK">BLACKLISTED</span>` : ""}
         </div>
         <div class="muted">Invoices: <strong>${r.invoice_count}</strong> · Volume: <strong>${fmtMoney(r.total_volume_usd)}</strong> · Avg Entropy: <strong>${r.avg_entropy}</strong> · Hard Locks: <strong>${r.hard_lock_count}</strong> · Reviews: <strong>${r.step_up_review_count}</strong></div>
-        <div style="margin-top:8px">${Object.entries(r.signal_breakdown || {}).map(([s, c]) => `<span class="signal-chip">${s}: ${c}</span>`).join("") || `<span class="muted">No anomaly signals recorded for this vendor.</span>`}</div>
+        <div style="margin-top:8px">${Object.entries(r.signal_breakdown || {}).map(([s, c]) => `<span class="signal-chip">${esc(s)}: ${c}</span>`).join("") || `<span class="muted">No anomaly signals recorded for this vendor.</span>`}</div>
       </div>`;
   }
   $("vendor-lookup-btn").addEventListener("click", () => loadVendorRisk($("vendor-lookup-input").value.trim()));
@@ -366,7 +372,7 @@
   function renderReceipts(receipts) {
     $("receipts-tbody").innerHTML = receipts
       .map(
-        (r) => `<tr><td><strong>${r.invoice_id}</strong></td><td><code>${shortHash(r.sha256)}</code></td>
+        (r) => `<tr><td><strong>${esc(r.invoice_id)}</strong></td><td><code>${shortHash(r.sha256)}</code></td>
           <td><code>${shortHash(r.nonce)}</code></td>
           <td><span class="status-badge ${r.wipe_marker === "NONE" ? "status-PAID_VERIFIED" : "status-HARD_LOCK"}">${r.wipe_marker}</span></td></tr>`
       )
@@ -438,8 +444,47 @@
     })
   );
 
+  async function runBulk(file) {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("auto_sign", $("up-auto-sign").checked);
+    const res = await fetch("/invoice/bulk", { method: "POST", body: formData });
+    const data = await res.json();
+    fileInput.value = "";
+    $("dropzone-label").textContent = "Drop invoice file (.json, .txt, .csv, .pdf) or click to browse";
+    if (!res.ok) return showToast("Upload Error", data.detail || "Failed", "CRITICAL");
+
+    const s = data.summary;
+    const worst = s.HARD_LOCK ? "HARD_LOCK" : s.STEP_UP_REVIEW ? "STEP_UP_REVIEW" : "PAID_VERIFIED";
+    const pill = $("upload-status-pill");
+    pill.textContent = `${s.total} CHECKED`;
+    pill.className = `status-badge status-${worst}`;
+    $("upload-result-json").textContent = JSON.stringify(data, null, 2);
+
+    // Built with textContent: everything in an uploaded file is untrusted
+    const box = $("upload-meta-summary");
+    box.textContent = "";
+    const head = document.createElement("strong");
+    head.textContent = `Total ${s.total} · PAID ${s.PAID_VERIFIED} · STEP_UP ${s.STEP_UP_REVIEW} · HARD_LOCK ${s.HARD_LOCK}`;
+    box.appendChild(head);
+    data.results.forEach((r) => {
+      const line = document.createElement("div");
+      line.textContent = `${r.index}. ${r.record_id || r.invoice_id} — ${r.status}` +
+        (r.signals_detected.length ? ` (${r.signals_detected.join(", ")})` : "") +
+        (r.bank_alert ? ` — ${r.bank_alert}` : "") +
+        (r.sha256_receipt ? ` — receipt ${r.sha256_receipt.slice(0, 12)}…` : "");
+      box.appendChild(line);
+    });
+    loadAll();
+  }
+
   $("upload-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const file = fileInput.files[0];
+    const overrides = ["up-invoice-id", "up-vendor-id", "up-vendor-name", "up-amount"].some((id) => $(id).value.trim());
+    // Any .json/.csv/.txt/.pdf file may hold several invoices; manual override fields mean a single invoice
+    if (file && !overrides && /\.(json|csv|txt|pdf)$/i.test(file.name)) return runBulk(file);
+
     const formData = new FormData();
     if (fileInput.files[0]) formData.append("file", fileInput.files[0]);
     if ($("up-invoice-id").value.trim()) formData.append("invoice_id", $("up-invoice-id").value.trim());
@@ -472,7 +517,7 @@
     pill.textContent = anData.decision.status;
     pill.className = `status-badge status-${anData.decision.status}`;
     $("upload-meta-summary").innerHTML = `
-      <span>Invoice: <strong>${anData.invoice_id}</strong></span>
+      <span>Invoice: <strong>${esc(anData.invoice_id)}</strong></span>
       <span>Audit Chain: <strong>${anData.audit_chain_intact ? "INTACT" : "BROKEN"}</strong></span>
       <span>Wipe Marker: <strong>${anData.decision.wipe_marker}</strong></span>`;
     loadAll();
