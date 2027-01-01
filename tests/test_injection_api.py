@@ -3,10 +3,12 @@ import json
 from fastapi.testclient import TestClient
 
 from backend.server import create_app
+from conftest import auth_headers
 
 
 def _analyze(tmp_path, invoice_id, notes):
     client = TestClient(create_app(db_path=tmp_path / "t.db", uploads_dir=tmp_path, seed_demo_data=False))
+    client.headers.update(auth_headers(client, "Finance"))
     payload = json.dumps({"invoice_id": invoice_id, "vendor_id": "VENDOR-001", "vendor_name": "Clean Vendor",
                           "amount": 100, "currency": "USD", "notes": notes})
     res = client.post("/agent/analyze", json={"payload": payload, "auto_sign_if_trusted": True})

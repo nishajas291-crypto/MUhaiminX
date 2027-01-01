@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.server import create_app
+from conftest import auth_headers
 from muhaiminx import sign_payload
 
 
@@ -50,6 +51,7 @@ def test_health_and_prometheus_metrics(tmp_path: Path) -> None:
 
 def test_upload_analyze_get_invoice_and_vendor_risk(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
+    client.headers.update(auth_headers(client, "Finance"))
     payload_obj = {
         "invoice_id": "INV-API-9001",
         "vendor_id": "VENDOR-AWS-001",
@@ -149,6 +151,7 @@ def test_cfo_approve_rbac_and_hard_lock_guard(tmp_path: Path) -> None:
 
 def test_analytics_and_notifications_populated(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
+    client.headers.update(auth_headers(client))
     analytics = client.get("/analytics").json()
     assert analytics["totals"]["invoices"] == 5
     assert analytics["by_status"]["HARD_LOCK"]["count"] >= 1

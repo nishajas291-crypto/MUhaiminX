@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.server import create_app
+from conftest import auth_headers
 from muhaiminx import bank_change_note, extract_accounts
 
 MANUAL = Path(__file__).parent / "fixtures" / "manual"
@@ -16,12 +17,19 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("MUHAIMINX_VENDOR_MASTER", str(tmp_path / "none.json"))
     app = create_app(db_path=tmp_path / "t.db", uploads_dir=tmp_path / "u", seed_demo_data=False,
                      cfo_signing_secret="test-cfo-secret-value")
-    return TestClient(app)
+    return signed_in(app)
 
 
 def inv(invoice_id, account=OLD, amount=900, **extra):
     return {"invoice_id": invoice_id, "vendor_id": "VENDOR-TEST-77", "vendor_name": "Test Vendor",
             "amount": amount, "currency": "AED", "bank_account": account, **extra}
+
+
+def signed_in(app):
+    """TestClient with a CFO session."""
+    c = TestClient(app)
+    c.headers.update(auth_headers(c))
+    return c
 
 
 def bulk(client, name, content):
@@ -95,7 +103,7 @@ def test_master_list_overrides_history(tmp_path, monkeypatch):
     master = tmp_path / "m.json"
     master.write_text(json.dumps({"vendor-test-77": OLD}))
     monkeypatch.setenv("MUHAIMINX_VENDOR_MASTER", str(master))
-    c = TestClient(create_app(db_path=tmp_path / "t.db", uploads_dir=tmp_path / "u", seed_demo_data=False))
+    c = signed_in(create_app(db_path=tmp_path / "t.db", uploads_dir=tmp_path / "u", seed_demo_data=False))
     assert bulk_json(c, inv("T-1", NEW))[0]["status"] == "STEP_UP_REVIEW"
 
 
@@ -107,7 +115,7 @@ def test_extract_and_note_helpers():
 # ── approval gaps ──
 def test_sign_helper_needs_cfo_login(client):
     q = {"invoice_id": "T-1", "decision": "APPROVED"}
-    assert client.get("/cfo/sign-helper", params=q).status_code == 401
+    assert TestClient(client.app).get("/cfo/sign-helper", params=q).status_code == 401
     assert client.get("/cfo/sign-helper", params=q, headers=token(client, "Finance")).status_code == 403
 
 
@@ -115,10 +123,10 @@ def test_public_default_secret_cannot_approve_without_login(tmp_path, monkeypatc
     from muhaiminx import sign_payload
 
     monkeypatch.delenv("MUHAIMINX_CFO_SECRET", raising=False)
-    c = TestClient(create_app(db_path=tmp_path / "t.db", uploads_dir=tmp_path / "u", seed_demo_data=False))
+    c = signed_in(create_app(db_path=tmp_path / "t.db", uploads_dir=tmp_path / "u", seed_demo_data=False))
     bulk_json(c, inv("T-1", amount=9000))
     sig = sign_payload("T-1:APPROVED:USR-CFO-01", "muhaiminx-cfo-mobile-key-2026")
-    r = c.post("/cfo/approve", json={"invoice_id": "T-1", "decision": "APPROVED", "signature": sig})
+    r = TestClient(c.app).post("/cfo/approve", json={"invoice_id": "T-1", "decision": "APPROVED", "signature": sig})
     assert r.status_code == 401
 
 
@@ -229,7 +237,7 @@ def test_pressure_wording_without_keywords_goes_to_cfo(client):
 # ── optional AI wording check (fake model: no network in tests) ──
 def ai_client(tmp_path, monkeypatch, classifier):
     monkeypatch.setenv("MUHAIMINX_VENDOR_MASTER", str(tmp_path / "none.json"))
-    return TestClient(create_app(db_path=tmp_path / "ai.db", uploads_dir=tmp_path / "u",
+    return signed_in(create_app(db_path=tmp_path / "ai.db", uploads_dir=tmp_path / "u",
                                  seed_demo_data=False, ai_classifier=classifier))
 
 

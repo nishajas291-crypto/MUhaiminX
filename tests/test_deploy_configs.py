@@ -50,4 +50,4 @@ def test_vercel_entrypoint_serves_backend_and_ui() -> None:
     assert client.get("/health").status_code == 200
     assert client.get("/").status_code == 200
     assert client.get("/mobile/").status_code == 200
-    assert client.get("/analytics").status_code == 200
+    assert client.get("/analytics").status_code == 401  # needs a signed-in session
