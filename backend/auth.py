@@ -10,7 +10,7 @@ import os
 import time
 from typing import Any
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 
 from .db import MuhaiminXDatabase, verify_password
 
@@ -94,7 +94,7 @@ def authenticate_user(db: MuhaiminXDatabase, email: str, password: str) -> dict[
     return user
 
 
-def build_auth_dependency(token_service: TokenService):
+def build_auth_dependency(token_service: TokenService, db: MuhaiminXDatabase):
     def get_current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         if not authorization or not authorization.lower().startswith("bearer "):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing Bearer token")
@@ -102,11 +102,16 @@ def build_auth_dependency(token_service: TokenService):
         claims = token_service.verify(token)
         if claims.get("typ") != "session":
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="MFA verification required")
-        return claims
+        # The database is the only source of the role and name, not the token or the request
+        user = db.get_user_by_id(str(claims.get("sub", "")))
+        if not user:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unknown user")
+        return {**claims, "role": user["role"], "display_name": user["display_name"], "email": user["email"]}
 
     def require_roles(*allowed_roles: str):
-        def checker(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        def checker(request: Request, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
             if user.get("role") not in allowed_roles:
+                db.log_action(user, f"{request.method} {request.url.path}", outcome="DENIED")
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=f"Role '{user.get('role')}' lacks permission; required: {', '.join(allowed_roles)}",

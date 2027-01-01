@@ -183,3 +183,25 @@ CREATE INDEX IF NOT EXISTS idx_invoices_status ON INVOICES(status);
 CREATE INDEX IF NOT EXISTS idx_anomaly_invoice ON ANOMALY_LOGS(invoice_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_invoice ON APPROVALS(invoice_id);
 CREATE INDEX IF NOT EXISTS idx_receipts_invoice ON RECEIPTS(invoice_id);
+
+-- Who did what, with the role held at that moment (append-only)
+CREATE TABLE IF NOT EXISTS USER_ACTIONS (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    action TEXT NOT NULL,
+    invoice_id TEXT,
+    outcome TEXT NOT NULL,
+    timestamp TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS trg_user_actions_no_update
+BEFORE UPDATE ON USER_ACTIONS
+BEGIN
+    SELECT RAISE(ABORT, 'IMMUTABLE_LOG_VIOLATION: USER_ACTIONS rows cannot be updated');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_user_actions_no_delete
+BEFORE DELETE ON USER_ACTIONS
+BEGIN
+    SELECT RAISE(ABORT, 'IMMUTABLE_LOG_VIOLATION: USER_ACTIONS rows cannot be deleted');
+END;

@@ -85,16 +85,17 @@ class MuhaiminXDatabase:
     def _seed_default_users(self) -> None:
         """Seed demo enterprise RBAC accounts if USERS table is empty."""
         with self._tx() as conn:
-            count = conn.execute("SELECT COUNT(*) FROM USERS").fetchone()[0]
-            if count > 0:
-                return
             now = _utc_now()
             defaults = [
-                ("USR-CFO-01", "CFO", "cfo@muhaiminx.io", os.environ.get("MUHAIMINX_CFO_PASSWORD") or secrets.token_urlsafe(18), "Amina Rahman (CFO)", "MX-CFO-MFA-2026"),
-                ("USR-FIN-01", "Finance", "finance@muhaiminx.io", os.environ.get("MUHAIMINX_FINANCE_PASSWORD") or secrets.token_urlsafe(18), "David Chen (Finance)", "MX-FIN-MFA-2026"),
-                ("USR-CMP-01", "Compliance", "compliance@muhaiminx.io", os.environ.get("MUHAIMINX_COMPLIANCE_PASSWORD") or secrets.token_urlsafe(18), "Sara Al-Mansoor (Compliance)", "MX-CMP-MFA-2026"),
-                ("USR-ADM-01", "Admin", "admin@muhaiminx.io", os.environ.get("MUHAIMINX_ADMIN_PASSWORD") or secrets.token_urlsafe(18), "Raj Patel (Admin)", "MX-ADM-MFA-2026"),
+                ("USR-CFO-01", "CFO", "cfo@muhaiminx.io", os.environ.get("MUHAIMINX_CFO_PASSWORD") or secrets.token_urlsafe(18), "Hakkeem (CFO)", "MX-CFO-MFA-2026"),
+                ("USR-FIN-01", "Finance", "finance@muhaiminx.io", os.environ.get("MUHAIMINX_FINANCE_PASSWORD") or secrets.token_urlsafe(18), "Mohamed Afiq (Finance)", "MX-FIN-MFA-2026"),
+                ("USR-CMP-01", "Compliance", "compliance@muhaiminx.io", os.environ.get("MUHAIMINX_COMPLIANCE_PASSWORD") or secrets.token_urlsafe(18), "Nabishal Begum (Compliance)", "MX-CMP-MFA-2026"),
+                ("USR-ADM-01", "Admin", "admin@muhaiminx.io", os.environ.get("MUHAIMINX_ADMIN_PASSWORD") or secrets.token_urlsafe(18), "Jasmine Fathima (Admin)", "MX-ADM-MFA-2026"),
             ]
+            if conn.execute("SELECT COUNT(*) FROM USERS").fetchone()[0] > 0:
+                # Existing database: refresh demo display names only (roles and passwords stay)
+                conn.executemany("UPDATE USERS SET display_name = ? WHERE id = ?", [(d[4], d[0]) for d in defaults])
+                return
             for uid, role, email, pw, display_name, mfa_secret in defaults:
                 conn.execute(
                     """
@@ -124,6 +125,20 @@ class MuhaiminXDatabase:
             rows = self._conn.execute(
                 "SELECT id, role, email, display_name, created_at FROM USERS ORDER BY role, id"
             ).fetchall()
+            return [dict(r) for r in rows]
+
+    # ── USER ACTION AUDIT ─────────────────────────────────────────────────
+    def log_action(self, user: dict[str, Any], action: str, invoice_id: str | None = None, outcome: str = "OK") -> None:
+        with self._tx() as conn:
+            conn.execute(
+                "INSERT INTO USER_ACTIONS (user_id, display_name, role, action, invoice_id, outcome, timestamp) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user["sub"], user["display_name"], user["role"], action, invoice_id, outcome, _utc_now()),
+            )
+
+    def list_actions(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM USER_ACTIONS ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
             return [dict(r) for r in rows]
 
     # ── VENDOR BANK ACCOUNTS ──────────────────────────────────────────────

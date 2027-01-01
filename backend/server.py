@@ -123,9 +123,12 @@ def create_app(
         governance_rules=GovernanceRules(),
         ledger_path=str(Path(resolved_db).with_suffix(".ledger.jsonl")) if str(resolved_db) != ":memory:" else None,
     )
-    tokens = TokenService()
+    # Never sign sessions with a secret that is readable in the public repository
+    tokens = TokenService(os.environ.get("MUHAIMINX_JWT_SECRET") or secrets.token_hex(32))
     hub = NotificationHub()
-    get_current_user, require_roles = build_auth_dependency(tokens)
+    get_current_user, require_roles = build_auth_dependency(tokens, db)
+    can_upload = require_roles("Finance", "CFO")
+    can_approve = require_roles("CFO")
 
     vendor_master = _load_vendor_master(os.environ.get("MUHAIMINX_VENDOR_MASTER", str(ROOT_DIR / "vendor_master.json")))
 
@@ -550,6 +553,7 @@ def create_app(
         currency: str = Form(default="USD"),
         payload: str | None = Form(default=None),
         auto_analyze: bool = Form(default=False),
+        user: dict[str, Any] = Depends(can_upload),
     ) -> dict[str, Any]:
         content_type = request.headers.get("content-type", "")
         raw_bytes: bytes = b""
@@ -627,12 +631,14 @@ def create_app(
                 metadata={"amount": eff_amount, "currency": eff_currency},
                 file_url=file_url,
             )
+        db.log_action(user, "UPLOAD", inv_id)
         return result
 
     @app.post("/invoice/bulk")
     def bulk_upload(
         file: UploadFile = File(...),
         auto_sign: bool = Form(default=True),
+        user: dict[str, Any] = Depends(can_upload),
     ) -> dict[str, Any]:
         """Split one .json/.csv/.txt/.pdf file into invoices and check each one on its own."""
         raw = file.file.read(MAX_FILE_BYTES + 1)
@@ -704,6 +710,8 @@ def create_app(
                 "sha256_receipt": decision["sha256_receipt"],
             })
 
+        for r in results:
+            db.log_action(user, "BULK_UPLOAD", r["record_id"])
         counts = [r["status"] for r in results]
         return {
             "filename": file.filename,
@@ -717,7 +725,7 @@ def create_app(
         }
 
     @app.post("/agent/analyze")
-    def analyze_invoice(body: AnalyzeRequest) -> dict[str, Any]:
+    def analyze_invoice(body: AnalyzeRequest, user: dict[str, Any] = Depends(can_upload)) -> dict[str, Any]:
         payload_text = body.payload
         inv_id = body.invoice_id
         vendor_id = body.vendor_id
@@ -741,6 +749,7 @@ def create_app(
         if not sig and body.auto_sign_if_trusted:
             sig = sign_payload(payload_text, agent_secret)
 
+        db.log_action(user, "ANALYZE", inv_id)
         return _run_analysis_and_persist(
             invoice_id=inv_id,
             payload_text=payload_text,
@@ -775,18 +784,9 @@ def create_app(
     @app.post("/cfo/approve")
     def cfo_approve(
         body: CfoApproveRequest,
-        request: Request,
+        user: dict[str, Any] = Depends(can_approve),
     ) -> dict[str, Any]:
-        # Require either authenticated CFO/Admin Bearer token OR verified CFO HMAC signature
-        auth_header = request.headers.get("authorization")
-        cfo_id = body.cfo_id or "USR-CFO-01"
-        has_valid_bearer = False
-        if auth_header and auth_header.lower().startswith("bearer "):
-            claims = tokens.verify(auth_header.split(" ", 1)[1].strip())
-            if claims.get("role") not in {"CFO", "Admin"}:
-                raise HTTPException(status_code=403, detail="Only CFO or Admin role can approve/reject payouts")
-            cfo_id = claims["sub"]
-            has_valid_bearer = True
+        cfo_id = user["sub"]  # body.cfo_id is ignored: identity comes from the session only
 
         inv = db.get_invoice(body.invoice_id)
         if not inv:
@@ -812,12 +812,6 @@ def create_app(
         canonical_msg = f"{body.invoice_id}:{decision_upper}:{cfo_id}"
         expected_hmac = sign_payload(canonical_msg, cfo_secret)
         sig_verified = hmac.compare_digest(expected_hmac, body.signature.strip())
-        if not has_valid_bearer and not sig_verified:
-            raise HTTPException(
-                status_code=401,
-                detail="Authentication required: supply CFO Bearer token or valid CFO HMAC signature.",
-            )
-
         now_ts = datetime.now(timezone.utc).isoformat()
         approval = db.append_approval(
             invoice_id=body.invoice_id,
@@ -827,6 +821,7 @@ def create_app(
             timestamp=now_ts,
         )
         db.update_invoice_status(body.invoice_id, decision_upper)
+        db.log_action(user, decision_upper, body.invoice_id)
         if decision_upper == "APPROVED":
             db.remember_account(
                 inv.get("vendor_id"), extract_accounts(inv.get("extracted_text") or ""), body.invoice_id, "cfo_approved", inv.get("vendor")
@@ -863,11 +858,11 @@ def create_app(
         }
 
     @app.get("/analytics")
-    def analytics() -> dict[str, Any]:
+    def analytics(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         return db.get_analytics()
 
     @app.get("/vendor/{vendor_id}/risk")
-    def vendor_risk(vendor_id: str) -> dict[str, Any]:
+    def vendor_risk(vendor_id: str, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         return db.get_vendor_risk(
             vendor_id,
             blacklisted=vendor_id.upper() in {v.upper() for v in DEFAULT_VENDOR_BLACKLIST},
@@ -884,31 +879,42 @@ def create_app(
         return {"invoices": db.list_invoices(status=status_filter, limit=limit)}
 
     @app.get("/anomalies")
-    def list_anomalies(limit: int = 100) -> dict[str, Any]:
+    def list_anomalies(limit: int = 100, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         return {"anomalies": db.get_anomaly_logs(limit=limit)}
 
     @app.get("/approvals")
-    def list_approvals(limit: int = 100) -> dict[str, Any]:
-        return {"approvals": db.get_approvals(limit=limit)}
+    def list_approvals(limit: int = 100, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        rows = db.get_approvals(limit=limit)
+        for row in rows:
+            actor = db.get_user_by_id(row["cfo_id"]) or {}
+            row["actor_name"], row["actor_role"] = actor.get("display_name"), actor.get("role")
+        return {"approvals": rows}
+
+    @app.get("/audit/actions")
+    def audit_actions(
+        limit: int = 100,
+        user: dict[str, Any] = Depends(require_roles("CFO", "Compliance", "Admin")),
+    ) -> dict[str, Any]:
+        return {"actions": db.list_actions(limit=limit)}
 
     @app.get("/receipts")
     def list_receipts(limit: int = 100, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         return {"receipts": db.get_receipts(limit=limit)}
 
     @app.get("/audit/verify")
-    def verify_audit() -> dict[str, Any]:
+    def verify_audit(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         return db.verify_hash_chains(record_tamper=True)
 
     @app.get("/audit/tamper-events")
-    def tamper_events() -> dict[str, Any]:
+    def tamper_events(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         return {"tamper_events": db.get_tamper_events()}
 
     @app.get("/notifications")
-    def notifications(unread_only: bool = False) -> dict[str, Any]:
+    def notifications(unread_only: bool = False, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         return {"notifications": db.list_notifications(unread_only=unread_only)}
 
     @app.get("/notifications/stream")
-    async def notifications_stream(request: Request) -> StreamingResponse:
+    async def notifications_stream(request: Request, user: dict[str, Any] = Depends(get_current_user)) -> StreamingResponse:
         sub = hub.subscribe()
 
         async def event_gen():
@@ -931,7 +937,7 @@ def create_app(
     def cfo_sign_helper(
         invoice_id: str,
         decision: str,
-        user: dict[str, Any] = Depends(require_roles("CFO", "Admin")),
+        user: dict[str, Any] = Depends(can_approve),
     ) -> dict[str, str]:
         """Helper returning the canonical HMAC-SHA256 mobile signature for authorized CFO demo use."""
         msg = f"{invoice_id}:{decision.strip().upper()}:{user['sub']}"
