@@ -22,7 +22,7 @@
         <button class="nav-item active" data-view="analytics">
           <span class="nav-icon">◈</span> Analytics Dashboard
         </button>
-        <button class="nav-item" data-view="upload">
+        <button class="nav-item" data-view="upload" hidden>
           <span class="nav-icon">↑</span> Invoice Upload
         </button>
         <button class="nav-item" data-view="anomalies">
@@ -126,7 +126,11 @@
 
         <!-- VIEW 2: INVOICE UPLOAD -->
         <section class="view" id="view-upload">
-          <div class="grid-2">
+          <div class="card" id="upload-denied" role="alert" hidden>
+            <h3>Access denied: Only Finance can upload invoices</h3>
+            <p class="muted">Sign in with a Finance account to use this page.</p>
+          </div>
+          <div class="grid-2" id="upload-workspace" hidden>
             <div class="card">
               <div class="card-head">
                 <h3>Upload &amp; Inspect Invoice</h3>

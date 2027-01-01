@@ -55,7 +55,8 @@
 
   // ── Session (role comes only from the server) ───────────────────────────
   const canApprove = () => state.user?.role === "CFO";
-  const canUpload = () => ["CFO", "Finance"].includes(state.user?.role);
+  const canUpload = () => state.user?.role === "Finance";
+  const UPLOAD_DENIED = "Access denied: Only Finance can upload invoices";
   function updateRoleUI() {
     const u = state.user;
     $("role-permission-banner").textContent = u
@@ -63,7 +64,10 @@
       : "Not signed in. Only CFO can sign and approve.";
     $("session-user").textContent = u ? u.display_name : "Not signed in";
     $("login-modal-btn").textContent = u ? "Sign Out" : "Sign In (MFA)";
-    $("upload-form").querySelector('[type="submit"]').disabled = !canUpload();
+    const allowed = canUpload();
+    document.querySelector('.nav-item[data-view="upload"]').hidden = !allowed;
+    $("upload-workspace").hidden = !allowed;
+    $("upload-denied").hidden = allowed;
   }
 
   function signOut() {
@@ -463,10 +467,9 @@
     formData.append("file", file);
     formData.append("auto_sign", $("up-auto-sign").checked);
     const res = await fetch("/invoice/bulk", { method: "POST", headers: authHeaders(), body: formData });
-    const data = await res.json();
+    const data = await readJson(res);
     fileInput.value = "";
     $("dropzone-label").textContent = "Drop invoice file (.json, .txt, .csv, .pdf) or click to browse";
-    if (!res.ok) return showToast("Upload Error", data.detail || "Failed", "CRITICAL");
 
     const s = data.summary;
     const worst = s.HARD_LOCK ? "HARD_LOCK" : s.STEP_UP_REVIEW ? "STEP_UP_REVIEW" : "PAID_VERIFIED";
@@ -494,7 +497,37 @@
 
   $("upload-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!canUpload()) return showToast("Not Allowed", "Sign in as Finance or CFO to upload invoices.", "CRITICAL");
+    if (!canUpload()) return showToast("Not Allowed", UPLOAD_DENIED, "CRITICAL");
+    const button = e.target.querySelector('[type="submit"]');
+    if (button.disabled) return; // one check at a time
+    button.disabled = true;
+    try {
+      await submitUpload();
+    } catch (err) {
+      showUploadError(err.message || "Could not reach the server");
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  // Every upload failure is shown twice: a toast and the result panel
+  function showUploadError(message) {
+    showToast("Upload Error", message, "CRITICAL");
+    $("upload-result-json").textContent = message;
+    $("upload-meta-summary").textContent = "";
+    const pill = $("upload-status-pill");
+    pill.textContent = "ERROR";
+    pill.className = "badge-pill warn";
+  }
+
+  async function readJson(res) {
+    const data = await res.json().catch(() => null);
+    if (res.ok && data) return data;
+    const detail = data && typeof data.detail === "string" ? data.detail : null;
+    throw new Error(detail || `Request failed (HTTP ${res.status})`);
+  }
+
+  async function submitUpload() {
     const file = fileInput.files[0];
     const overrides = ["up-invoice-id", "up-vendor-id", "up-vendor-name", "up-amount"].some((id) => $(id).value.trim());
     // Any .json/.csv/.txt/.pdf file may hold several invoices; manual override fields mean a single invoice
@@ -509,8 +542,7 @@
     if (!fileInput.files[0]) formData.append("payload", $("up-payload").value);
 
     const upRes = await fetch("/invoice/upload", { method: "POST", headers: authHeaders(), body: formData });
-    const upData = await upRes.json();
-    if (!upRes.ok) return showToast("Upload Error", upData.detail || "Failed", "CRITICAL");
+    const upData = await readJson(upRes);
 
     const anRes = await fetch("/agent/analyze", {
       method: "POST",
@@ -524,7 +556,7 @@
         signature: $("up-auto-sign").checked ? null : "untrusted-signature",
       }),
     });
-    const anData = await anRes.json();
+    const anData = await readJson(anRes);
     fileInput.value = ""; // never let an old file silently replace the next textarea payload
     $("dropzone-label").textContent = "Drop invoice file (.json, .txt, .csv, .pdf) or click to browse";
     $("upload-result-json").textContent = JSON.stringify(anData.decision, null, 2);
@@ -536,7 +568,7 @@
       <span>Audit Chain: <strong>${anData.audit_chain_intact ? "INTACT" : "BROKEN"}</strong></span>
       <span>Wipe Marker: <strong>${anData.decision.wipe_marker}</strong></span>`;
     loadAll();
-  });
+  }
 
   // ── Real-time SSE connection ────────────────────────────────────────────
   // Read with fetch (EventSource cannot send the Authorization header)
@@ -583,5 +615,10 @@
     updateRoleUI();
     loadAll();
     connectSSE();
+    // Direct link to /upload (or #upload): open the page, which shows "Access denied" to non-Finance
+    if (location.pathname === "/upload" || location.hash === "#upload") {
+      document.querySelector('.nav-item[data-view="upload"]').click();
+      if (!canUpload()) showToast("Access Denied", UPLOAD_DENIED, "CRITICAL");
+    }
   });
 })();

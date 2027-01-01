@@ -195,3 +195,6 @@ tbody tr:hover { background: var(--surface-2); cursor: pointer; }
   .form-row { grid-template-columns: 1fr; }
   .content { padding: 14px; }
 }
+
+/* the hidden attribute must win over .nav-item / .grid-2 display rules */
+[hidden] { display: none !important; }
