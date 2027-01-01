@@ -80,7 +80,7 @@ def test_upload_analyze_get_invoice_and_vendor_risk(tmp_path: Path) -> None:
     assert dec["status"] == "PAID_VERIFIED"
     assert dec["wipe_marker"] == "NONE"
 
-    detail = client.get("/invoice/INV-API-9001")
+    detail = client.get("/invoice/INV-API-9001", headers={"Authorization": "Bearer " + _login_with_mfa(client, "cfo@muhaiminx.io", "test-cfo-password")})
     assert detail.status_code == 200
     assert len(detail.json()["anomaly_logs"]) == 1
     assert len(detail.json()["receipts"]) == 1
@@ -142,7 +142,7 @@ def test_cfo_approve_rbac_and_hard_lock_guard(tmp_path: Path) -> None:
     assert ok.json()["hmac_verified"] is True
     assert ok.json()["decision"] == "APPROVED"
 
-    detail = client.get("/invoice/INV-2026-1002").json()
+    detail = client.get("/invoice/INV-2026-1002", headers={"Authorization": f"Bearer {cfo_token}"}).json()
     assert detail["invoice"]["status"] == "APPROVED"
     assert len(detail["approvals"]) == 1
 

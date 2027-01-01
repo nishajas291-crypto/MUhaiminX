@@ -56,8 +56,8 @@ def test_changed_account_goes_to_cfo_with_last4_only(client, tmp_path):
     r = bulk_json(client, inv("T-1"), inv("T-2", NEW))[1]
     assert (r["status"], r["signals_detected"]) == ("STEP_UP_REVIEW", ["BANK_ACCOUNT_CHANGED"])
     assert "old account ****1234, new account ****5678" in r["reason"]
-    assert client.get("/invoice/T-2").json()["invoice"]["bank_alert"] == r["bank_alert"]
-    logs = [json.dumps(client.get(p).json()) for p in ("/anomalies", "/notifications", "/receipts", "/audit/tamper-events")]
+    assert client.get("/invoice/T-2", headers=token(client)).json()["invoice"]["bank_alert"] == r["bank_alert"]
+    logs = [json.dumps(client.get(p, headers=token(client)).json()) for p in ("/anomalies", "/notifications", "/receipts", "/audit/tamper-events")]
     logs += [p.read_text() for p in tmp_path.glob("*.jsonl")]
     logs.append(json.dumps(r))
     for text in logs:
@@ -127,7 +127,7 @@ def test_resubmitting_approved_invoice_is_a_duplicate(client):
     assert approve(client, "T-1").status_code == 200
     r = bulk_json(client, inv("T-1", amount=9000))[0]
     assert "DUPLICATE_INVOICE_ID" in r["signals_detected"]
-    assert client.get("/invoice/T-1").json()["invoice"]["status"] == "APPROVED"
+    assert client.get("/invoice/T-1", headers=token(client)).json()["invoice"]["status"] == "APPROVED"
 
 
 # ── bulk upload ──
@@ -140,7 +140,7 @@ def test_manual_files(client, name, attack_status):
     assert [r["status"] for r in data["results"]] == ["PAID_VERIFIED"] * 3 + [attack_status]
     assert data["summary"]["total"] == 4 and data["summary"]["PAID_VERIFIED"] == 3
     receipts = {r["sha256_receipt"] for r in data["results"]}
-    assert len(receipts) == 4 and receipts <= {r["sha256"] for r in client.get("/receipts").json()["receipts"]}
+    assert len(receipts) == 4 and receipts <= {r["sha256"] for r in client.get("/receipts", headers=token(client)).json()["receipts"]}
     assert client.get("/audit/verify").json()["intact"]
 
 
@@ -148,7 +148,7 @@ def test_duplicate_id_inside_batch_keeps_first_record(client):
     first, second = bulk_json(client, inv("T-1"), inv("T-1"))
     assert first["status"] == "PAID_VERIFIED" and second["status"] == "STEP_UP_REVIEW"
     assert second["record_id"] == "T-1~DUP2"
-    assert client.get("/invoice/T-1").json()["invoice"]["status"] == "PAID_VERIFIED"
+    assert client.get("/invoice/T-1", headers=token(client)).json()["invoice"]["status"] == "PAID_VERIFIED"
 
 
 def test_bad_rows_do_not_block_good_ones(client):
