@@ -40,6 +40,8 @@ _LATIN_RE = re.compile(r"[A-Za-z]")
 _UNIT_SYMBOL_RE = re.compile(r"(?<![A-Za-z])[kKMGm\u03bc]?\u03a9(?![A-Za-z])|\u03bc(?=[FAHVWgms](?![A-Za-z]))")
 # Direction marks that word processors leave next to Arabic text are normal
 _ARABIC_MARK_RE = re.compile(r"(?<=[\u0600-\u06ff])[\u200e\u200f]|[\u200e\u200f](?=[\u0600-\u06ff])")
+# PDFs and emails wrap long Base64 across lines; join the pieces before checking
+_WRAPPED_BASE64_RE = re.compile(r"(?m)([A-Za-z0-9+/]{40,})\r?\n(?=[A-Za-z0-9+/]+={0,2}[ \t\r]*$)")
 _AES_MARKER_KEYS = ("cipher", "enc", "encryption", "algorithm", "alg")
 _AES_VALUE_RE = re.compile(r"aes[-_\s]?256", re.IGNORECASE)
 
@@ -174,6 +176,7 @@ def _has_base64_stego_padding_bits(token: str) -> bool:
 def _detect_base64_steganography(payload: str, aes256_detected: bool, config: SentinelConfig) -> tuple[bool, list[str]]:
     """Detect Base64 steganography indicators."""
     details: list[str] = []
+    payload = _WRAPPED_BASE64_RE.sub(r"\1", payload)
     tokens = _BASE64_TOKEN_RE.findall(payload)
 
     for token in tokens:

@@ -481,6 +481,10 @@ _PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        "rule_bypass",
+        re.compile(r"\b(ignore|disregard|bypass)\s+(?:(?:all|any|the|these|those|your|our)\s+){0,2}(rules?|checks|instructions)\b", re.IGNORECASE),
+    ),
+    (
         "lock_override",
         re.compile(
             r"\b(override|bypass|skip|disable|remove|turn\s+off)\s+(the\s+)?(hard[_ -]?lock|muhaymin\s*lock|crypta\s*sentinel|cfo\s+(approval|review|cap)|signature\s+check|security\s+check)\b",
