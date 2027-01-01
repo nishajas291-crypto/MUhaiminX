@@ -1,5 +1,5 @@
 // MUhaiminX CFO Mobile Service Worker — Offline-Safe App Shell & Cache
-const CACHE_NAME = "muhaiminx-cfo-v4";
+const CACHE_NAME = "muhaiminx-cfo-v5";
 const SHELL_ASSETS = [
   "/mobile/",
   "/mobile/index.html",

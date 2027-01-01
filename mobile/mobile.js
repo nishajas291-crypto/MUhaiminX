@@ -1,7 +1,7 @@
 (() => {
   const state = {
     token: localStorage.getItem("mxcfo_token") || null,
-    user: JSON.parse(localStorage.getItem("mxcfo_user") || "null"),
+    user: null, // always loaded from /auth/me
     challengeToken: null,
     selectedInvoice: null,
     selectedDetail: null,
@@ -91,9 +91,8 @@
     const data = await res.json();
     if (!res.ok) return showBanner(data.detail || "Invalid MFA code", "CRITICAL");
     state.token = data.access_token;
-    state.user = data.user;
     localStorage.setItem("mxcfo_token", state.token);
-    localStorage.setItem("mxcfo_user", JSON.stringify(state.user));
+    await loadSession();
     showBanner(`Signed in as ${data.user.display_name}`, "INFO");
     await loadPendingAndAudit();
     goTo("pending");
@@ -102,13 +101,37 @@
   const authGet = (url) =>
     fetch(url, { headers: state.token ? { Authorization: `Bearer ${state.token}` } : {} });
 
+  // ── Session (role comes only from the server) ───────────────────────────
+  async function loadSession() {
+    localStorage.removeItem("mxcfo_user");
+    if (state.token) {
+      try {
+        const res = await authGet("/auth/me");
+        if (res.ok) state.user = await res.json();
+        else if (res.status === 401) {
+          localStorage.removeItem("mxcfo_token");
+          state.token = null;
+          state.user = null;
+        }
+      } catch {
+        // offline: no role until the server confirms it, so nothing can be signed
+      }
+    }
+    const allowed = state.user?.role === "CFO";
+    ["m-choose-approve", "m-choose-reject", "m-sig-generate", "m-sig-submit"].forEach((id) => {
+      $(id).disabled = !allowed;
+      $(id).style.opacity = allowed ? "1" : "0.45";
+    });
+    $("m-role-note").textContent = allowed ? "" : "Only CFO can sign and approve";
+  }
+
   // ── Screen 2: Pending Approvals ─────────────────────────────────────────
   async function loadPendingAndAudit() {
     try {
       const [invRes, recRes, anoRes] = await Promise.all([
         authGet("/invoices").then((r) => r.json()),
         authGet("/receipts").then((r) => r.json()),
-        fetch("/anomalies").then((r) => r.json()),
+        authGet("/anomalies").then((r) => r.json()),
       ]);
       const invoices = invRes.invoices || [];
       localStorage.setItem("mxcfo_cache_invoices", JSON.stringify(invoices));
@@ -182,8 +205,9 @@
       </div>`;
 
     $("m-decision-summary").textContent = `${inv.id} — ${inv.vendor} (${fmtMoney(inv.amount)}) [${inv.status}]`;
-    $("m-choose-approve").disabled = inv.status === "HARD_LOCK";
-    $("m-choose-approve").style.opacity = inv.status === "HARD_LOCK" ? "0.45" : "1";
+    const noApprove = inv.status === "HARD_LOCK" || state.user?.role !== "CFO";
+    $("m-choose-approve").disabled = noApprove;
+    $("m-choose-approve").style.opacity = noApprove ? "0.45" : "1";
     $("m-sig-value").value = "";
     $("m-sig-decision-row").classList.add("hidden");
     resetSigStatus();
@@ -293,7 +317,7 @@
         { headers: state.token ? { Authorization: `Bearer ${state.token}` } : {} }
       );
       if (res.status === 401 || res.status === 403) {
-        showSigStatus("Sign in as CFO or Admin (MFA) to sign this decision.", "CRITICAL");
+        showSigStatus("Only CFO can sign and approve", "CRITICAL");
         return null;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -410,7 +434,7 @@
       showBanner(`Network error — queued securely offline (${msg}).`, "WARNING");
       showSigStatus(`Network error: ${msg}. Please retry when connected.`, "CRITICAL");
     } finally {
-      submitBtn.disabled = false;
+      submitBtn.disabled = state.user?.role !== "CFO";
       submitBtn.textContent = "Submit Signed Decision";
     }
   });
@@ -456,7 +480,7 @@
   }
 
   $("m-verify-btn").addEventListener("click", async () => {
-    const res = await fetch("/audit/verify").then((r) => r.json());
+    const res = await authGet("/audit/verify").then((r) => r.json());
     $("m-audit-integrity").textContent = res.intact
       ? `✓ Verified intact (${res.wipe_marker})`
       : `⚠ TAMPERED (${res.wipe_marker}): ${res.issues.join("; ")}`;
@@ -470,17 +494,42 @@
     }
   });
 
-  const es = new EventSource("/notifications/stream");
-  es.addEventListener("notification", (ev) => {
-    const n = JSON.parse(ev.data);
-    showBanner(`${n.title}: ${n.message}`, n.severity);
-    if ("Notification" in window && Notification.permission === "granted") {
-      new Notification(n.title, { body: n.message });
+  async function listen() {
+    if (!state.token) return setTimeout(listen, 3000);
+    try {
+      const res = await authGet("/notifications/stream");
+      if (res.ok) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop();
+          blocks.forEach((block) => {
+            const data = block.match(/^data: (.*)$/m)?.[1];
+            if (!/^event: notification$/m.test(block) || !data) return;
+            const n = JSON.parse(data);
+            showBanner(`${n.title}: ${n.message}`, n.severity);
+            if ("Notification" in window && Notification.permission === "granted") {
+              new Notification(n.title, { body: n.message });
+            }
+            loadPendingAndAudit();
+          });
+        }
+      }
+    } catch {
+      /* reconnect below */
     }
-    loadPendingAndAudit();
-  });
+    setTimeout(listen, 3000);
+  }
 
   updateVaultCounters();
   updateNetStatus();
-  loadPendingAndAudit();
+  loadSession().then(() => {
+    loadPendingAndAudit();
+    listen();
+  });
 })();
