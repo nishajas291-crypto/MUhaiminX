@@ -10,7 +10,7 @@ import re
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_INVOICES = 500
 # "Invoice ID:" at the start of a line begins the next invoice
-_INVOICE_START_RE = re.compile(r"^[ \t]*invoice[ \t_\-]*id[ \t]*:", re.IGNORECASE | re.MULTILINE)
+_INVOICE_START_RE = re.compile(r"^[ \t]*(?:tax[ \t]+)?invoice[ \t_\-]*(?:id|no\b\.?|number|#)[ \t]*[:#\-]?[ \t]*\S*\d", re.IGNORECASE | re.MULTILINE)
 
 
 class BulkFileError(ValueError):

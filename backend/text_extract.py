@@ -6,6 +6,8 @@ import json
 import re
 from typing import Any
 
+from muhaiminx.invoice_labels import read_labels
+
 
 def extract_text_from_bytes(filename: str, content: bytes) -> str:
     """Extract readable invoice text from uploaded JSON, TXT, CSV, XML, or PDF-like files."""
@@ -60,4 +62,8 @@ def parse_invoice_metadata(text: str) -> dict[str, Any]:
                 meta["amount"] = float(m.group(1).replace(",", ""))
         elif nk == "currency" and len(val) == 3:
             meta["currency"] = val.upper()
+    for key, value in read_labels(text).items():
+        name = "vendor" if key == "vendor_name" else key
+        if name in ("amount", "currency") or meta.get(name) in (None, "", "Unknown Vendor"):
+            meta[name] = value
     return meta
