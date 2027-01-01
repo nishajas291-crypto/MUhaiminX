@@ -211,6 +211,8 @@ def run(cases: list[dict], repo: Path, threshold: float | None = None) -> list[d
             sentinel = app.state.agent.sentinel
             sentinel.config = dataclasses.replace(sentinel.config, entropy_alone_threshold=threshold)
         client = TestClient(app)
+        cfo = app.state.db.get_user_by_email("cfo@muhaiminx.io")
+        client.headers["Authorization"] = "Bearer " + app.state.tokens.issue({"typ": "session", "sub": cfo["id"]})
         out = []
         for c in cases:  # clean ones run first, so vendor account history exists for the attacks
             r = client.post("/agent/analyze", json={
