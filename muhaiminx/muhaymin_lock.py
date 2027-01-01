@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from .config import GovernanceRules, detect_rule_drift
 from .ledger import AuditLedger
+from .invoice_labels import to_usd
 from .models import (
     CfoApprovalRequest,
     DecisionStatus,
@@ -317,26 +318,28 @@ class MuhayminLock:
                     f"vendor_name mismatch (got '{extracted.vendor_name}', expected '{invoice.expected_vendor_name}')"
                 )
 
+            usd = to_usd(extracted.amount, extracted.currency)
+
             # CFO cap validation (default > $5,000 -> STEP_UP_REVIEW, never HARD_LOCK solely due to amount)
-            if extracted.amount > self.baseline_rules.cfo_approval_threshold:
+            if usd > self.baseline_rules.cfo_approval_threshold:
                 soft_signals.append("CFO_CAP_EXCEEDED")
                 notes.append(
-                    f"amount ${extracted.amount:,.2f} exceeds CFO cap ${self.baseline_rules.cfo_approval_threshold:,.2f}"
+                    f"amount ${usd:,.2f} exceeds CFO cap ${self.baseline_rules.cfo_approval_threshold:,.2f}"
                 )
 
             # Unusually high amount relative to vendor baseline or absolute ceiling
             baseline_amt = self.baseline_rules.vendor_baselines.get(extracted.vendor_id)
             if baseline_amt is not None and baseline_amt > 0:
-                if extracted.amount > baseline_amt * self.baseline_rules.unusual_amount_multiplier:
+                if usd > baseline_amt * self.baseline_rules.unusual_amount_multiplier:
                     soft_signals.append("UNUSUAL_AMOUNT")
                     notes.append(
-                        f"amount ${extracted.amount:,.2f} exceeds {self.baseline_rules.unusual_amount_multiplier}x "
+                        f"amount ${usd:,.2f} exceeds {self.baseline_rules.unusual_amount_multiplier}x "
                         f"vendor baseline (${baseline_amt:,.2f})"
                     )
-            elif extracted.amount > self.baseline_rules.absolute_unusual_amount:
+            elif usd > self.baseline_rules.absolute_unusual_amount:
                 soft_signals.append("UNUSUAL_AMOUNT")
                 notes.append(
-                    f"amount ${extracted.amount:,.2f} exceeds absolute unusual threshold "
+                    f"amount ${usd:,.2f} exceeds absolute unusual threshold "
                     f"${self.baseline_rules.absolute_unusual_amount:,.2f}"
                 )
 
@@ -344,7 +347,7 @@ class MuhayminLock:
             if self._check_collusion(
                 agent_id=invoice.agent_id,
                 vendor_id=extracted.vendor_id,
-                amount=extracted.amount,
+                amount=usd,
                 invoice_id=extracted.invoice_id,
                 timestamp=timestamp,
             ):

@@ -7,6 +7,7 @@ import math
 import re
 from typing import Callable
 
+from .invoice_labels import read_labels
 from .models import ExtractedInvoice, IncomingInvoice
 
 
@@ -86,6 +87,12 @@ def _extract_from_kv_text(text: str, envelope: IncomingInvoice) -> ExtractedInvo
     normalized: dict[str, object] = {}
     for k, v in fields.items():
         normalized[mapping.get(k, k)] = v
+
+    # Real UAE invoice labels. A vendor_id or invoice_id already written in the file wins.
+    labels = read_labels(text)
+    for key, value in labels.items():
+        if key in ("amount", "currency") or not normalized.get(key):
+            normalized[key] = value
 
     if "amount" not in normalized:
         raise ExtractionError("Could not extract structured invoice fields from text payload")
