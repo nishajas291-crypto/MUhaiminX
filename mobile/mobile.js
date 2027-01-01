@@ -70,7 +70,7 @@
       const data = await res.json();
       if (!res.ok) return showBanner(data.detail || "Login failed", "CRITICAL");
       state.challengeToken = data.challenge_token;
-      $("m-mfa-hint").textContent = `Authenticator Code (demo): ${data.demo_mfa_code}`;
+      $("m-mfa-hint").textContent = `Demo OTP: ${data.demo_mfa_code}`;
       $("m-mfa-code").value = data.demo_mfa_code;
       $("m-login-form").classList.add("hidden");
       $("m-mfa-form").classList.remove("hidden");
@@ -97,12 +97,15 @@
     goTo("pending");
   });
 
+  const authGet = (url) =>
+    fetch(url, { headers: state.token ? { Authorization: `Bearer ${state.token}` } : {} });
+
   // ── Screen 2: Pending Approvals ─────────────────────────────────────────
   async function loadPendingAndAudit() {
     try {
       const [invRes, recRes, anoRes] = await Promise.all([
-        fetch("/invoices").then((r) => r.json()),
-        fetch("/receipts").then((r) => r.json()),
+        authGet("/invoices").then((r) => r.json()),
+        authGet("/receipts").then((r) => r.json()),
         fetch("/anomalies").then((r) => r.json()),
       ]);
       const invoices = invRes.invoices || [];
@@ -144,7 +147,7 @@
   // ── Screens 3 & 4: Invoice Details & Anomaly Signals ────────────────────
   async function selectInvoice(invId) {
     try {
-      const detail = await fetch(`/invoice/${encodeURIComponent(invId)}`).then((r) => r.json());
+      const detail = await authGet(`/invoice/${encodeURIComponent(invId)}`).then((r) => r.json());
       state.selectedInvoice = detail.invoice;
       state.selectedDetail = detail;
       localStorage.setItem(`mxcfo_detail_${invId}`, JSON.stringify(detail));
