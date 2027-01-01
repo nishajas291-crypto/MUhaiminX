@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 from typing import Any
 
@@ -55,7 +56,6 @@ from .text_extract import extract_text_from_bytes, parse_invoice_metadata
 ROOT_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT_DIR / "web"
 MOBILE_DIR = ROOT_DIR / "mobile"
-PUBLIC_DEFAULT_CFO_SECRET = "muhaiminx-cfo-mobile-key-2026"
 TUNED_ENTROPY_ALONE = 5.6  # evidence: reports/accuracy_report.md
 
 
@@ -113,7 +113,7 @@ def create_app(
     resolved_uploads = Path(uploads_dir or os.environ.get("MUHAIMINX_UPLOADS_DIR", str(ROOT_DIR / "data" / "uploads")))
     resolved_uploads.mkdir(parents=True, exist_ok=True)
     agent_secret = signing_secret or os.environ.get("MUHAIMINX_SIGNING_SECRET", "muhaiminx-enterprise-hmac-2026")
-    cfo_secret = cfo_signing_secret or os.environ.get("MUHAIMINX_CFO_SECRET", PUBLIC_DEFAULT_CFO_SECRET)
+    cfo_secret = cfo_signing_secret or os.environ.get("MUHAIMINX_CFO_SECRET") or secrets.token_hex(32)
 
     db = MuhaiminXDatabase(resolved_db)
     agent = MuhaiminXAgent(
@@ -590,7 +590,7 @@ def create_app(
         eff_amount = float(amount if amount is not None else parsed.get("amount", 0.0))
         eff_currency = (currency or parsed.get("currency", "USD")).upper()
 
-        safe_name = f"{inv_id}_{Path(filename).name.replace('/', '_')}"
+        safe_name = re.sub(r"[^A-Za-z0-9._~-]", "_", f"{inv_id}_{Path(filename).name}")[-200:]
         dest = resolved_uploads / safe_name
         dest.write_bytes(raw_bytes)
         file_url = f"/uploads/{safe_name}"
@@ -755,7 +755,7 @@ def create_app(
         )
 
     @app.get("/invoice/{invoice_id}")
-    def get_invoice(invoice_id: str) -> dict[str, Any]:
+    def get_invoice(invoice_id: str, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         inv = db.get_invoice(invoice_id)
         if not inv:
             raise HTTPException(status_code=404, detail=f"Invoice '{invoice_id}' not found")
@@ -812,7 +812,7 @@ def create_app(
         canonical_msg = f"{body.invoice_id}:{decision_upper}:{cfo_id}"
         expected_hmac = sign_payload(canonical_msg, cfo_secret)
         sig_verified = hmac.compare_digest(expected_hmac, body.signature.strip())
-        if not has_valid_bearer and (not sig_verified or cfo_secret == PUBLIC_DEFAULT_CFO_SECRET):
+        if not has_valid_bearer and not sig_verified:
             raise HTTPException(
                 status_code=401,
                 detail="Authentication required: supply CFO Bearer token or valid CFO HMAC signature.",
@@ -876,7 +876,11 @@ def create_app(
 
     # ── SUPPORTING DATA & REAL-TIME ENDPOINTS ─────────────────────────────
     @app.get("/invoices")
-    def list_invoices(status_filter: str | None = Query(default=None, alias="status"), limit: int = 100) -> dict[str, Any]:
+    def list_invoices(
+        status_filter: str | None = Query(default=None, alias="status"),
+        limit: int = 100,
+        user: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
         return {"invoices": db.list_invoices(status=status_filter, limit=limit)}
 
     @app.get("/anomalies")
@@ -888,7 +892,7 @@ def create_app(
         return {"approvals": db.get_approvals(limit=limit)}
 
     @app.get("/receipts")
-    def list_receipts(limit: int = 100) -> dict[str, Any]:
+    def list_receipts(limit: int = 100, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         return {"receipts": db.get_receipts(limit=limit)}
 
     @app.get("/audit/verify")
@@ -934,7 +938,12 @@ def create_app(
         return {"message": msg, "signature": sign_payload(msg, cfo_secret)}
 
     # ── STATIC FILE SERVING (Parts 2 Web Dashboard & 5 Mobile CFO App) ────
-    app.mount("/uploads", StaticFiles(directory=str(resolved_uploads)), name="uploads")
+    @app.get("/uploads/{name}")
+    def get_upload(name: str, user: dict[str, Any] = Depends(get_current_user)) -> FileResponse:
+        path = resolved_uploads / name
+        if Path(name).name != name or not path.is_file():
+            raise HTTPException(status_code=404, detail="File not found")
+        return FileResponse(str(path), filename=name)
 
     if MOBILE_DIR.exists():
         app.mount("/mobile", StaticFiles(directory=str(MOBILE_DIR), html=True), name="mobile")
