@@ -108,13 +108,14 @@ def build_auth_dependency(token_service: TokenService, db: MuhaiminXDatabase):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unknown user")
         return {**claims, "role": user["role"], "display_name": user["display_name"], "email": user["email"]}
 
-    def require_roles(*allowed_roles: str):
+    def require_roles(*allowed_roles: str, denied_message: str | None = None):
         def checker(request: Request, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
             if user.get("role") not in allowed_roles:
                 db.log_action(user, f"{request.method} {request.url.path}", outcome="DENIED")
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Role '{user.get('role')}' lacks permission; required: {', '.join(allowed_roles)}",
+                    detail=denied_message
+                    or f"Role '{user.get('role')}' lacks permission; required: {', '.join(allowed_roles)}",
                 )
             return user
 

@@ -127,7 +127,7 @@ def create_app(
     tokens = TokenService(os.environ.get("MUHAIMINX_JWT_SECRET") or secrets.token_hex(32))
     hub = NotificationHub()
     get_current_user, require_roles = build_auth_dependency(tokens, db)
-    can_upload = require_roles("Finance", "CFO")
+    can_upload = require_roles("Finance", denied_message="Access denied: Only Finance can upload invoices")
     can_approve = require_roles("CFO")
 
     vendor_master = _load_vendor_master(os.environ.get("MUHAIMINX_VENDOR_MASTER", str(ROOT_DIR / "vendor_master.json")))
@@ -958,6 +958,7 @@ def create_app(
         app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 
         @app.get("/")
+        @app.get("/upload")
         def serve_dashboard() -> FileResponse:
             return FileResponse(str(WEB_DIR / "index.html"))
 
