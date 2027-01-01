@@ -64,12 +64,7 @@
           </div>
         </div>
         <div class="topbar-right">
-          <select id="role-switcher" class="select-compact" aria-label="Preview User Role">
-            <option value="CFO">Role: CFO</option>
-            <option value="Finance">Role: Finance</option>
-            <option value="Compliance">Role: Compliance</option>
-            <option value="Admin">Role: Admin</option>
-          </select>
+          <span class="muted" id="session-user">Not signed in</span>
           <button class="btn-secondary btn-sm" id="login-modal-btn">Sign In (MFA)</button>
           <button class="icon-btn" id="theme-toggle" aria-label="Toggle Dark/Light Mode" title="Toggle Theme">◐</button>
         </div>
@@ -322,11 +317,26 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><td><strong>CFO</strong></td><td>View</td><td>✓</td><td><strong>✓ (MFA + Sig)</strong></td><td>✓</td><td>View</td></tr>
+                    <tr><td><strong>CFO</strong></td><td>✓</td><td>✓</td><td><strong>✓ (MFA + Sig)</strong></td><td>✓</td><td>—</td></tr>
                     <tr><td><strong>Finance</strong></td><td>✓</td><td>✓</td><td>—</td><td>View</td><td>—</td></tr>
-                    <tr><td><strong>Compliance</strong></td><td>View</td><td>✓</td><td>—</td><td><strong>✓ (Full)</strong></td><td>View</td></tr>
-                    <tr><td><strong>Admin</strong></td><td>✓</td><td>✓</td><td>✓ (Break-glass)</td><td>✓</td><td><strong>✓</strong></td></tr>
+                    <tr><td><strong>Compliance</strong></td><td>—</td><td>—</td><td>—</td><td>View</td><td>—</td></tr>
+                    <tr><td><strong>Admin</strong></td><td>—</td><td>—</td><td>—</td><td>View</td><td><strong>✓</strong></td></tr>
                   </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3>User Activity Log</h3>
+                <span class="muted">Signed-in user and actual role (CFO, Compliance, Admin)</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>User</th><th>Role</th><th>Action</th><th>Invoice</th><th>Result</th><th>Time</th></tr>
+                  </thead>
+                  <tbody id="actions-tbody"></tbody>
                 </table>
               </div>
             </div>

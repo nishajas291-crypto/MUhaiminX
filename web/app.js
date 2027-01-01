@@ -1,9 +1,8 @@
 (() => {
   const state = {
     view: "analytics",
-    role: localStorage.getItem("mx_role") || "CFO",
     token: localStorage.getItem("mx_token") || null,
-    user: JSON.parse(localStorage.getItem("mx_user") || "null"),
+    user: null, // always loaded from /auth/me, never from browser storage
     challengeToken: null,
     anomalies: [],
     invoices: [],
@@ -54,24 +53,35 @@
   });
   $("mobile-menu-btn").addEventListener("click", () => $("sidebar").classList.toggle("open"));
 
-  // ── Role switcher ───────────────────────────────────────────────────────
-  $("role-switcher").value = state.role;
+  // ── Session (role comes only from the server) ───────────────────────────
+  const canApprove = () => state.user?.role === "CFO";
+  const canUpload = () => ["CFO", "Finance"].includes(state.user?.role);
   function updateRoleUI() {
-    const canApprove = state.role === "CFO" || state.role === "Admin";
-    $("role-permission-banner").textContent = state.user
-      ? `Signed in as ${state.user.display_name} (${state.user.role}). ${canApprove ? "Payout approvals enabled." : "Read-only approval mode for your role."}`
-      : `Previewing role: ${state.role}. ${canApprove ? "Sign in with CFO MFA to approve." : "Approvals restricted to CFO / Admin."}`;
-    $("login-modal-btn").textContent = state.user ? `${state.user.role} (Signed In)` : "Sign In (MFA)";
+    const u = state.user;
+    $("role-permission-banner").textContent = u
+      ? `Signed in as ${u.display_name}. ${canApprove() ? "Payout approvals enabled." : "Only CFO can sign and approve."}`
+      : "Not signed in. Only CFO can sign and approve.";
+    $("session-user").textContent = u ? u.display_name : "Not signed in";
+    $("login-modal-btn").textContent = u ? "Sign Out" : "Sign In (MFA)";
+    $("upload-form").querySelector('[type="submit"]').disabled = !canUpload();
   }
-  $("role-switcher").addEventListener("change", (e) => {
-    state.role = e.target.value;
-    localStorage.setItem("mx_role", state.role);
-    updateRoleUI();
-    renderApprovals();
-  });
+
+  function signOut() {
+    ["mx_token", "mx_user", "mx_role"].forEach((k) => localStorage.removeItem(k));
+    location.reload(); // drops every record already on screen
+  }
+
+  async function loadSession() {
+    localStorage.removeItem("mx_user");
+    localStorage.removeItem("mx_role");
+    if (!state.token) return;
+    const res = await authGet("/auth/me");
+    if (!res.ok) return signOut();
+    state.user = await res.json();
+  }
 
   // ── Login + MFA Modal ───────────────────────────────────────────────────
-  $("login-modal-btn").addEventListener("click", () => $("login-modal").classList.remove("hidden"));
+  $("login-modal-btn").addEventListener("click", () => (state.user ? signOut() : $("login-modal").classList.remove("hidden")));
   $("close-login-modal").addEventListener("click", () => $("login-modal").classList.add("hidden"));
   $("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -98,17 +108,14 @@
     const data = await res.json();
     if (!res.ok) return showToast("MFA Failed", data.detail || "Invalid code", "CRITICAL");
     state.token = data.access_token;
-    state.user = data.user;
-    state.role = data.user.role;
     localStorage.setItem("mx_token", state.token);
-    localStorage.setItem("mx_user", JSON.stringify(state.user));
-    localStorage.setItem("mx_role", state.role);
-    $("role-switcher").value = state.role;
+    await loadSession();
     $("login-modal").classList.add("hidden");
     $("login-form").classList.remove("hidden");
     $("mfa-form").classList.add("hidden");
     updateRoleUI();
     await loadAll();
+    connectSSE();
     showToast("Authenticated", `Welcome, ${state.user.display_name}`, "INFO");
   });
 
@@ -163,16 +170,17 @@
       .join("");
   }
 
-  const authGet = (url) =>
-    fetch(url, { headers: state.token ? { Authorization: `Bearer ${state.token}` } : {} });
+  const authHeaders = () => (state.token ? { Authorization: `Bearer ${state.token}` } : {});
+  const authGet = (url) => fetch(url, { headers: authHeaders() });
 
   // ── Data Loaders ────────────────────────────────────────────────────────
   async function loadAll() {
+    if (!state.user) return;
     const [anRes, invRes, anoRes, appRes, recRes] = await Promise.all([
-      fetch("/analytics").then((r) => r.json()),
+      authGet("/analytics").then((r) => r.json()),
       authGet("/invoices").then((r) => r.json()),
-      fetch("/anomalies").then((r) => r.json()),
-      fetch("/approvals").then((r) => r.json()),
+      authGet("/anomalies").then((r) => r.json()),
+      authGet("/approvals").then((r) => r.json()),
       authGet("/receipts").then((r) => r.json()),
     ]);
     state.invoices = invRes.invoices || [];
@@ -224,6 +232,12 @@
     renderApprovals(appRes.approvals || []);
     renderVendors(anRes.top_vendors || []);
     renderReceipts(recRes.receipts || []);
+    if (state.user.role !== "Finance") {
+      const log = await authGet("/audit/actions").then((r) => r.json());
+      $("actions-tbody").innerHTML = (log.actions || [])
+        .map((a) => `<tr><td>${esc(a.display_name)}</td><td>${esc(a.role)}</td><td>${esc(a.action)}</td><td>${esc(a.invoice_id || "—")}</td><td>${esc(a.outcome)}</td><td>${fmtTime(a.timestamp)}</td></tr>`)
+        .join("");
+    }
   }
 
   function renderAnomalies() {
@@ -261,7 +275,6 @@
   function renderApprovals(approvalsList) {
     const pending = state.invoices.filter((i) => i.status === "STEP_UP_REVIEW" || i.status === "HARD_LOCK");
     $("pending-count-badge").textContent = pending.length;
-    const canApprove = state.role === "CFO" || state.role === "Admin";
     $("pending-approvals-list").innerHTML = pending.length
       ? pending
           .map(
@@ -275,10 +288,10 @@
             ${inv.bank_alert ? `<div><strong>⚠ ${esc(inv.bank_alert)}</strong></div>` : ""}
             <div class="approval-actions">
               ${
-                canApprove
+                canApprove()
                   ? `${inv.status !== "HARD_LOCK" ? `<button class="btn-ok btn-sm" data-act="APPROVED" data-id="${esc(inv.id)}">✓ Sign &amp; Approve</button>` : `<span class="muted">Locked — Reject only</span>`}
                      <button class="btn-danger btn-sm" data-act="REJECTED" data-id="${esc(inv.id)}">✕ Reject</button>`
-                  : `<span class="muted">Switch to CFO/Admin to sign decision</span>`
+                  : `<span class="muted">Only CFO can sign and approve</span>`
               }
               <button class="btn-ghost btn-sm" data-inspect="${esc(inv.id)}">Inspect Trail</button>
             </div>
@@ -291,18 +304,16 @@
       btn.addEventListener("click", async () => {
         const invId = btn.dataset.id;
         const decision = btn.dataset.act;
-        const cfoId = state.user?.sub || "USR-CFO-01";
         const helperRes = await fetch(`/cfo/sign-helper?invoice_id=${encodeURIComponent(invId)}&decision=${decision}`, {
-          headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+          headers: authHeaders(),
         });
-        if (!helperRes.ok) return showToast("Sign In Required", "Sign in as CFO or Admin (MFA) to sign this decision.", "CRITICAL");
+        if (!helperRes.ok) return showToast("Not Allowed", "Only CFO can sign and approve", "CRITICAL");
         const helper = await helperRes.json();
-        const headers = { "Content-Type": "application/json" };
-        if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+        const headers = { "Content-Type": "application/json", ...authHeaders() };
         const res = await fetch("/cfo/approve", {
           method: "POST",
           headers,
-          body: JSON.stringify({ invoice_id: invId, decision, cfo_id: cfoId, signature: helper.signature }),
+          body: JSON.stringify({ invoice_id: invId, decision, signature: helper.signature }),
         });
         const data = await res.json();
         if (!res.ok) return showToast("Approval Blocked", data.detail || "Denied", "CRITICAL");
@@ -317,7 +328,7 @@
     if (approvalsList) {
       $("approvals-tbody").innerHTML = approvalsList
         .map(
-          (a) => `<tr><td>#${a.seq}</td><td>${esc(a.invoice_id)}</td><td>${esc(a.cfo_id)}</td>
+          (a) => `<tr><td>#${a.seq}</td><td>${esc(a.invoice_id)}</td><td>${esc(a.actor_name || a.cfo_id)}</td>
             <td><span class="status-badge status-${a.decision}">${a.decision}</span></td>
             <td><code>${shortHash(a.signature)}</code></td><td>${fmtTime(a.timestamp)}</td></tr>`
         )
@@ -344,7 +355,7 @@
   async function loadVendorRisk(vid) {
     if (!vid) return;
     $("vendor-lookup-input").value = vid;
-    const r = await fetch(`/vendor/${encodeURIComponent(vid)}/risk`).then((res) => res.json());
+    const r = await authGet(`/vendor/${encodeURIComponent(vid)}/risk`).then((res) => res.json());
     const color = r.risk_tier === "CRITICAL" || r.risk_tier === "HIGH" ? "#ef4444" : r.risk_tier === "MEDIUM" ? "#f59e0b" : "#22c55e";
     const circ = 2 * Math.PI * 52;
     const offset = circ - (r.risk_score / 100) * circ;
@@ -384,7 +395,7 @@
 
   // ── Verify Hash Chain button ────────────────────────────────────────────
   $("verify-chain-btn").addEventListener("click", async () => {
-    const res = await fetch("/audit/verify").then((r) => r.json());
+    const res = await authGet("/audit/verify").then((r) => r.json());
     const banner = $("chain-verify-banner");
     banner.className = `alert-banner ${res.intact ? "ok" : "danger"}`;
     banner.textContent = res.intact
@@ -451,7 +462,7 @@
     const formData = new FormData();
     formData.append("file", file);
     formData.append("auto_sign", $("up-auto-sign").checked);
-    const res = await fetch("/invoice/bulk", { method: "POST", body: formData });
+    const res = await fetch("/invoice/bulk", { method: "POST", headers: authHeaders(), body: formData });
     const data = await res.json();
     fileInput.value = "";
     $("dropzone-label").textContent = "Drop invoice file (.json, .txt, .csv, .pdf) or click to browse";
@@ -483,6 +494,7 @@
 
   $("upload-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!canUpload()) return showToast("Not Allowed", "Sign in as Finance or CFO to upload invoices.", "CRITICAL");
     const file = fileInput.files[0];
     const overrides = ["up-invoice-id", "up-vendor-id", "up-vendor-name", "up-amount"].some((id) => $(id).value.trim());
     // Any .json/.csv/.txt/.pdf file may hold several invoices; manual override fields mean a single invoice
@@ -496,13 +508,13 @@
     if ($("up-amount").value.trim()) formData.append("amount", $("up-amount").value.trim());
     if (!fileInput.files[0]) formData.append("payload", $("up-payload").value);
 
-    const upRes = await fetch("/invoice/upload", { method: "POST", body: formData });
+    const upRes = await fetch("/invoice/upload", { method: "POST", headers: authHeaders(), body: formData });
     const upData = await upRes.json();
     if (!upRes.ok) return showToast("Upload Error", upData.detail || "Failed", "CRITICAL");
 
     const anRes = await fetch("/agent/analyze", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({
         invoice_id: upData.invoice.id,
         vendor_id: upData.invoice.vendor_id,
@@ -527,28 +539,49 @@
   });
 
   // ── Real-time SSE connection ────────────────────────────────────────────
-  function connectSSE() {
-    const es = new EventSource("/notifications/stream");
-    es.addEventListener("connected", () => {
-      $("sse-dot").className = "dot dot-ok";
-      $("sse-status-text").innerHTML = `<span class="dot dot-ok" id="sse-dot"></span> Real-time anomaly stream connected`;
-    });
-    es.addEventListener("analysis", (ev) => {
-      const d = JSON.parse(ev.data);
+  // Read with fetch (EventSource cannot send the Authorization header)
+  const onEvent = {
+    analysis: (d) => {
       showToast(`Analyzed ${d.invoice_id}`, `${d.status} (entropy ${d.entropy_score})`, d.status === "HARD_LOCK" ? "CRITICAL" : d.status === "STEP_UP_REVIEW" ? "WARNING" : "INFO");
       loadAll();
-    });
-    es.addEventListener("notification", (ev) => {
-      const n = JSON.parse(ev.data);
-      showToast(n.title, n.message, n.severity);
-    });
-    es.addEventListener("approval", () => loadAll());
-    es.onerror = () => {
-      $("sse-status-text").innerHTML = `<span class="dot dot-warn" id="sse-dot"></span> Stream reconnecting…`;
+    },
+    notification: (n) => showToast(n.title, n.message, n.severity),
+    approval: () => loadAll(),
+  };
+  async function connectSSE() {
+    if (!state.user) return;
+    const setStatus = (dot, text) => {
+      $("sse-status-text").innerHTML = `<span class="dot ${dot}" id="sse-dot"></span> ${text}`;
     };
+    try {
+      const res = await authGet("/notifications/stream");
+      if (!res.ok) return;
+      setStatus("dot-ok", "Real-time anomaly stream connected");
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop();
+        blocks.forEach((block) => {
+          const name = block.match(/^event: (.*)$/m)?.[1];
+          const data = block.match(/^data: (.*)$/m)?.[1];
+          if (onEvent[name] && data) onEvent[name](JSON.parse(data));
+        });
+      }
+    } catch {
+      /* fall through to reconnect */
+    }
+    setStatus("dot-warn", "Stream reconnecting…");
+    setTimeout(connectSSE, 3000);
   }
 
-  updateRoleUI();
-  loadAll();
-  connectSSE();
+  loadSession().then(() => {
+    updateRoleUI();
+    loadAll();
+    connectSSE();
+  });
 })();
