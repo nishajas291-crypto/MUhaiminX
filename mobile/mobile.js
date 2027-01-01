@@ -36,6 +36,8 @@
   }
 
   function goTo(screen) {
+  if (screen !== "login" && !state.token) screen = "login";
+    document.querySelectorAll(".m-screen").forEach((el) => el.classList.remove("active"));
     document.querySelectorAll(".m-screen").forEach((s) => s.classList.toggle("active", s.id === `screen-${screen}`));
     document.querySelectorAll(".m-tab").forEach((t) => t.classList.toggle("active", t.dataset.screen === screen));
     $("m-screen-title").textContent = titles[screen] || screen;
