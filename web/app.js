@@ -83,7 +83,7 @@
     const data = await res.json();
     if (!res.ok) return showToast("Login Failed", data.detail || "Invalid credentials", "CRITICAL");
     state.challengeToken = data.challenge_token;
-    $("mfa-hint").textContent = `Demo MFA Code: ${data.demo_mfa_code}`;
+    $("mfa-hint").textContent = `Demo OTP: ${data.demo_mfa_code}`;
     $("mfa-code").value = data.demo_mfa_code;
     $("login-form").classList.add("hidden");
     $("mfa-form").classList.remove("hidden");
@@ -108,7 +108,7 @@
     $("login-form").classList.remove("hidden");
     $("mfa-form").classList.add("hidden");
     updateRoleUI();
-    renderApprovals();
+    await loadAll();
     showToast("Authenticated", `Welcome, ${state.user.display_name}`, "INFO");
   });
 
@@ -163,14 +163,17 @@
       .join("");
   }
 
+  const authGet = (url) =>
+    fetch(url, { headers: state.token ? { Authorization: `Bearer ${state.token}` } : {} });
+
   // ── Data Loaders ────────────────────────────────────────────────────────
   async function loadAll() {
     const [anRes, invRes, anoRes, appRes, recRes] = await Promise.all([
       fetch("/analytics").then((r) => r.json()),
-      fetch("/invoices").then((r) => r.json()),
+      authGet("/invoices").then((r) => r.json()),
       fetch("/anomalies").then((r) => r.json()),
       fetch("/approvals").then((r) => r.json()),
-      fetch("/receipts").then((r) => r.json()),
+      authGet("/receipts").then((r) => r.json()),
     ]);
     state.invoices = invRes.invoices || [];
     state.anomalies = anoRes.anomalies || [];
@@ -249,7 +252,7 @@
   $("anomaly-filter").addEventListener("input", renderAnomalies);
 
   async function inspectInvoice(invoiceId) {
-    const data = await fetch(`/invoice/${encodeURIComponent(invoiceId)}`).then((r) => r.json());
+    const data = await authGet(`/invoice/${encodeURIComponent(invoiceId)}`).then((r) => r.json());
     $("inspector-subtitle").textContent = `Showing full immutable trail for ${invoiceId}`;
     $("invoice-inspector-json").textContent = JSON.stringify(data, null, 2);
     document.querySelector('[data-view="anomalies"]').click();
