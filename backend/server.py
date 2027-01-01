@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -27,11 +28,16 @@ from muhaiminx import (
     IncomingInvoice,
     AgentPlanner,
     MuhaiminXAgent,
+    SentinelConfig,
     WipeMarker,
+    bank_change_note,
+    extract_accounts,
+    normalize_account,
     sign_payload,
 )
 
 from .gemini_planner import gemini_llm_callable, has_gemini_key
+from .ai_check import ai_review_flags, default_classifier
 from .auth import (
     MFA_CHALLENGE_TTL_SECONDS,
     TokenService,
@@ -40,6 +46,7 @@ from .auth import (
     compute_mfa_code,
     verify_mfa_code,
 )
+from .bulk import MAX_FILE_BYTES, BulkFileError, split_invoices
 from .db import MuhaiminXDatabase
 from .notifications import NotificationHub
 from .text_extract import extract_text_from_bytes, parse_invoice_metadata
@@ -48,6 +55,8 @@ from .text_extract import extract_text_from_bytes, parse_invoice_metadata
 ROOT_DIR = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT_DIR / "web"
 MOBILE_DIR = ROOT_DIR / "mobile"
+PUBLIC_DEFAULT_CFO_SECRET = "muhaiminx-cfo-mobile-key-2026"
+TUNED_ENTROPY_ALONE = 5.6  # evidence: reports/accuracy_report.md
 
 
 class LoginRequest(BaseModel):
@@ -81,6 +90,15 @@ class CfoApproveRequest(BaseModel):
     reason: str | None = None
 
 
+def _load_vendor_master(path: str) -> dict[str, str]:
+    """Optional CFO-maintained {vendor_id: bank_account} file. It overrides learned history."""
+    file = Path(path)
+    if not file.is_file():
+        return {}
+    data = json.loads(file.read_text(encoding="utf-8"))  # a broken master list must stop startup
+    return {MuhaiminXDatabase.vendor_key(k): normalize_account(v) for k, v in data.items() if normalize_account(v)}
+
+
 def create_app(
     *,
     db_path: str | Path | None = None,
@@ -88,16 +106,18 @@ def create_app(
     signing_secret: str | None = None,
     cfo_signing_secret: str | None = None,
     seed_demo_data: bool = True,
+    ai_classifier: Any = None,
 ) -> FastAPI:
     """Create and configure the MuhaiminX FastAPI application."""
     resolved_db = db_path or os.environ.get("MUHAIMINX_DB_PATH", str(ROOT_DIR / "data" / "muhaiminx.db"))
     resolved_uploads = Path(uploads_dir or os.environ.get("MUHAIMINX_UPLOADS_DIR", str(ROOT_DIR / "data" / "uploads")))
     resolved_uploads.mkdir(parents=True, exist_ok=True)
     agent_secret = signing_secret or os.environ.get("MUHAIMINX_SIGNING_SECRET", "muhaiminx-enterprise-hmac-2026")
-    cfo_secret = cfo_signing_secret or os.environ.get("MUHAIMINX_CFO_SECRET", "muhaiminx-cfo-mobile-key-2026")
+    cfo_secret = cfo_signing_secret or os.environ.get("MUHAIMINX_CFO_SECRET", PUBLIC_DEFAULT_CFO_SECRET)
 
     db = MuhaiminXDatabase(resolved_db)
     agent = MuhaiminXAgent(
+        sentinel_config=SentinelConfig(entropy_alone_threshold=TUNED_ENTROPY_ALONE),
         signing_secret=agent_secret,
         cfo_signing_secret=cfo_secret,
         governance_rules=GovernanceRules(),
@@ -106,6 +126,10 @@ def create_app(
     tokens = TokenService()
     hub = NotificationHub()
     get_current_user, require_roles = build_auth_dependency(tokens)
+
+    vendor_master = _load_vendor_master(os.environ.get("MUHAIMINX_VENDOR_MASTER", str(ROOT_DIR / "vendor_master.json")))
+
+    classifier = ai_classifier or default_classifier()  # None = AI wording check off
 
     app = FastAPI(
         title="MuhaiminX Enterprise AI Safety API",
@@ -119,6 +143,13 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def block_injected_scripts(request: Request, call_next: Any) -> Any:
+        response = await call_next(request)
+        if request.url.path not in ("/docs", "/redoc"):  # the API docs page needs its CDN scripts
+            response.headers["Content-Security-Policy"] = "script-src 'self'; object-src 'none'; base-uri 'self'"
+        return response
 
     # Expose internals cleanly for testing / inspection
     app.state.db = db
@@ -141,7 +172,13 @@ def create_app(
         agent_id: str,
         metadata: dict[str, Any],
         file_url: str | None = None,
+        record_id: str | None = None,
+        duplicate_reason: str | None = None,
+        use_llm: bool = True,
+        review_flags: tuple[tuple[str, str], ...] | None = None,
     ) -> dict[str, Any]:
+        # record_id is the database key; it differs from invoice_id only for bulk duplicates
+        record_id = record_id or invoice_id
         payload_hash = hashlib.sha256(payload_text.encode("utf-8", errors="replace")).hexdigest()
         meta_preview = parse_invoice_metadata(payload_text)
         eff_vendor = vendor_name or meta_preview.get("vendor") or vendor_id or "Unknown Vendor"
@@ -151,7 +188,7 @@ def create_app(
 
         # Persist invoice record before immutable child rows (foreign key integrity)
         db.upsert_invoice(
-            invoice_id=invoice_id,
+            invoice_id=record_id,
             vendor=eff_vendor,
             vendor_id=eff_vendor_id,
             amount=eff_amount,
@@ -178,7 +215,23 @@ def create_app(
             agent_id=agent_id,
             metadata=metadata,
         )
-        decision = agent.process_invoice(incoming)
+        account_vendor = meta_preview.get("vendor_id") or eff_vendor_id
+        known_account = vendor_master.get(db.vendor_key(account_vendor)) or db.known_account(account_vendor)
+        accounts = extract_accounts(payload_text, metadata)
+        account_name = meta_preview.get("vendor") or eff_vendor
+        if not known_account:  # new vendor ID: the same supplier name may already have a known account
+            known_account = db.known_account_by_name(account_name)
+        bank_note = bank_change_note(known_account, accounts)
+        if duplicate_reason is None and db.was_cfo_approved(invoice_id):
+            duplicate_reason = f"invoice '{invoice_id}' was already approved by the CFO"
+        if review_flags is None:
+            review_flags = ai_review_flags(payload_text, classifier)
+        decision = agent.process_invoice(
+            incoming,
+            known_bank_account=known_account,
+            duplicate_reason=duplicate_reason,
+            review_flags=review_flags,
+        )
         decision_dict = decision.to_dict()
 
         # Propagate DB tamper wipe marker if DB chain was broken
@@ -198,24 +251,29 @@ def create_app(
             "wipe_marker": decision_dict["wipe_marker"],
         }
         _planner = AgentPlanner(
-            llm_callable=gemini_llm_callable if has_gemini_key() else None
+            llm_callable=gemini_llm_callable if use_llm and has_gemini_key() else None
         )
         _plan, _planner_meta = _planner.plan(_perception)
         decision_dict["agent_plan"] = _plan
         decision_dict["planner"] = _planner_meta
 
         # Update invoice status & append immutable ANOMALY_LOGS + RECEIPTS
-        db.update_invoice_status(invoice_id, decision_dict["status"])
+        db.update_invoice_status(record_id, decision_dict["status"])
+        db.set_bank_alert(record_id, bank_note)
+        if decision_dict["status"] == DecisionStatus.HARD_LOCK.value:
+            db.record_hard_lock(record_id, payload_hash)
+        if decision_dict["status"] == DecisionStatus.PAID_VERIFIED.value:
+            db.remember_account(account_vendor, accounts, record_id, "paid", account_name)
         now_ts = datetime.now(timezone.utc).isoformat()
         db.append_anomaly_log(
-            invoice_id=invoice_id,
+            invoice_id=record_id,
             entropy=decision_dict["entropy_score"],
             signals=decision_dict["signals_detected"],
             wipe_marker=decision_dict["wipe_marker"],
             timestamp=now_ts,
         )
         db.append_receipt(
-            invoice_id=invoice_id,
+            invoice_id=record_id,
             sha256=decision_dict["sha256_receipt"],
             nonce=decision_dict["nonce"],
             wipe_marker=decision_dict["wipe_marker"],
@@ -226,28 +284,34 @@ def create_app(
         notification = None
         if decision_dict["status"] == DecisionStatus.HARD_LOCK.value:
             notification = db.add_notification(
-                invoice_id=invoice_id,
+                invoice_id=record_id,
                 severity="CRITICAL",
-                title=f"HARD_LOCK: {invoice_id}",
+                title=f"HARD_LOCK: {record_id}",
                 message=f"{eff_vendor} (${eff_amount:,.2f}) locked. Signals: {', '.join(decision_dict['signals_detected'])}",
                 target_role="CFO",
             )
         elif decision_dict["status"] == DecisionStatus.STEP_UP_REVIEW.value:
             notification = db.add_notification(
-                invoice_id=invoice_id,
+                invoice_id=record_id,
                 severity="WARNING",
-                title=f"CFO Review Required: {invoice_id}",
+                title=f"CFO Review Required: {record_id}",
                 message=f"{eff_vendor} (${eff_amount:,.2f}) escalated. Signals: {', '.join(decision_dict['signals_detected']) or 'REVIEW'}",
                 target_role="CFO",
             )
         elif not chain_state["intact"]:
             notification = db.add_notification(
-                invoice_id=invoice_id,
+                invoice_id=record_id,
                 severity="CRITICAL",
                 title="Audit Chain Tamper Detected",
                 message=f"WIPED_0x000000 marker stored: {'; '.join(chain_state['issues'])}",
                 target_role="Compliance",
             )
+
+        if notification and bank_note:
+            hub.publish("notification", db.add_notification(
+                invoice_id=record_id, severity="WARNING", title=f"Bank account changed: {record_id}",
+                message=f"{eff_vendor}: {bank_note}", target_role="CFO",
+            ))
 
         if notification:
             hub.publish("notification", notification)
@@ -267,6 +331,8 @@ def create_app(
 
         return {
             "invoice_id": invoice_id,
+            "record_id": record_id,
+            "bank_alert": bank_note,
             "vendor": eff_vendor,
             "vendor_id": eff_vendor_id,
             "amount": eff_amount,
@@ -563,6 +629,93 @@ def create_app(
             )
         return result
 
+    @app.post("/invoice/bulk")
+    def bulk_upload(
+        file: UploadFile = File(...),
+        auto_sign: bool = Form(default=True),
+    ) -> dict[str, Any]:
+        """Split one .json/.csv/.txt/.pdf file into invoices and check each one on its own."""
+        raw = file.file.read(MAX_FILE_BYTES + 1)
+        try:
+            items = split_invoices(file.filename or "", raw)
+        except BulkFileError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        # AI calls are slow, so run them side by side; decisions below stay one at a time
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            ai_flags = list(pool.map(lambda text: ai_review_flags(text, classifier), items))
+
+        seen: dict[str, int] = {}
+        results: list[dict[str, Any]] = []
+        for index, payload_text in enumerate(items, start=1):
+            meta = parse_invoice_metadata(payload_text)
+            inv_id = str(meta.get("invoice_id") or "").strip() or f"INV-{secrets.token_hex(4).upper()}"
+            seen[inv_id] = seen.get(inv_id, 0) + 1
+            duplicate_reason = None
+            if seen[inv_id] > 1:
+                duplicate_reason = f"invoice '{inv_id}' appears more than once in this file"
+
+            # Never let a duplicate overwrite an earlier record that is in this file or already settled
+            record_id = inv_id
+            stored = db.get_invoice(inv_id)
+            if duplicate_reason or (stored and stored["status"] in ("PAID_VERIFIED", "APPROVED")):
+                n = 2
+                while db.get_invoice(f"{inv_id}~DUP{n}"):
+                    n += 1
+                record_id = f"{inv_id}~DUP{n}"
+
+            try:
+                out = _run_analysis_and_persist(
+                    invoice_id=inv_id,
+                    payload_text=payload_text,
+                    vendor_id=str(meta["vendor_id"]) if meta.get("vendor_id") else None,
+                    vendor_name=str(meta.get("vendor") or "Unknown Vendor"),
+                    expected_vendor_id=None,
+                    expected_vendor_name=None,
+                    signature=sign_payload(payload_text, agent_secret) if auto_sign else "untrusted-signature",
+                    agent_id="api-gateway",
+                    metadata={"amount": meta.get("amount", 0.0), "currency": str(meta.get("currency", "USD"))},
+                    record_id=record_id,
+                    duplicate_reason=duplicate_reason,
+                    use_llm=False,  # no investigation plan per row
+                    review_flags=ai_flags[index - 1],
+                )
+            except Exception:  # one unreadable invoice must not stop the rest; fail closed
+                results.append({
+                    "index": index, "invoice_id": inv_id, "record_id": None,
+                    "status": DecisionStatus.STEP_UP_REVIEW.value, "signals_detected": ["PROCESSING_ERROR"],
+                    "reason": "This invoice could not be processed. Check it manually.",
+                    "entropy_score": None, "sha256_receipt": None,
+                })
+                continue
+            decision = out["decision"]
+            results.append({
+                "index": index,
+                "invoice_id": inv_id,
+                "record_id": out["record_id"],
+                "vendor": out["vendor"],
+                "amount": out["amount"],
+                "currency": out["currency"],
+                "status": decision["status"],
+                "signals_detected": decision["signals_detected"],
+                "reason": decision["reason"],
+                "bank_alert": out["bank_alert"],
+                "entropy_score": decision["entropy_score"],
+                "sha256_receipt": decision["sha256_receipt"],
+            })
+
+        counts = [r["status"] for r in results]
+        return {
+            "filename": file.filename,
+            "summary": {
+                "total": len(results),
+                "PAID_VERIFIED": counts.count("PAID_VERIFIED"),
+                "STEP_UP_REVIEW": counts.count("STEP_UP_REVIEW"),
+                "HARD_LOCK": counts.count("HARD_LOCK"),
+            },
+            "results": results,
+        }
+
     @app.post("/agent/analyze")
     def analyze_invoice(body: AnalyzeRequest) -> dict[str, Any]:
         payload_text = body.payload
@@ -640,11 +793,17 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Invoice '{body.invoice_id}' not found")
 
         decision_upper = body.decision.strip().upper()
-        if inv["status"] == DecisionStatus.HARD_LOCK.value and decision_upper == "APPROVED":
-            raise HTTPException(
-                status_code=409,
-                detail="HARD_LOCK invoices cannot be approved for payout; only REJECTED is permitted.",
-            )
+        if decision_upper == "APPROVED":
+            if inv["status"] == DecisionStatus.HARD_LOCK.value or db.was_hard_locked(body.invoice_id, inv["hash"]):
+                raise HTTPException(
+                    status_code=409,
+                    detail="HARD_LOCK invoices cannot be approved for payout; only REJECTED is permitted.",
+                )
+            if inv["status"] != DecisionStatus.STEP_UP_REVIEW.value:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Only STEP_UP_REVIEW invoices can be approved (this one is {inv['status']}).",
+                )
 
         if not body.signature or len(body.signature.strip()) < 16:
             raise HTTPException(status_code=400, detail="Valid digital signature is required for CFO decision")
@@ -653,7 +812,7 @@ def create_app(
         canonical_msg = f"{body.invoice_id}:{decision_upper}:{cfo_id}"
         expected_hmac = sign_payload(canonical_msg, cfo_secret)
         sig_verified = hmac.compare_digest(expected_hmac, body.signature.strip())
-        if not has_valid_bearer and not sig_verified:
+        if not has_valid_bearer and (not sig_verified or cfo_secret == PUBLIC_DEFAULT_CFO_SECRET):
             raise HTTPException(
                 status_code=401,
                 detail="Authentication required: supply CFO Bearer token or valid CFO HMAC signature.",
@@ -668,6 +827,10 @@ def create_app(
             timestamp=now_ts,
         )
         db.update_invoice_status(body.invoice_id, decision_upper)
+        if decision_upper == "APPROVED":
+            db.remember_account(
+                inv.get("vendor_id"), extract_accounts(inv.get("extracted_text") or ""), body.invoice_id, "cfo_approved", inv.get("vendor")
+            )
 
         receipt_hash = hashlib.sha256(
             f"{body.invoice_id}:{decision_upper}:{cfo_id}:{body.signature.strip()}:{now_ts}".encode("utf-8")
@@ -761,9 +924,13 @@ def create_app(
         return StreamingResponse(event_gen(), media_type="text/event-stream")
 
     @app.get("/cfo/sign-helper")
-    def cfo_sign_helper(invoice_id: str, decision: str, cfo_id: str = "USR-CFO-01") -> dict[str, str]:
+    def cfo_sign_helper(
+        invoice_id: str,
+        decision: str,
+        user: dict[str, Any] = Depends(require_roles("CFO", "Admin")),
+    ) -> dict[str, str]:
         """Helper returning the canonical HMAC-SHA256 mobile signature for authorized CFO demo use."""
-        msg = f"{invoice_id}:{decision.strip().upper()}:{cfo_id}"
+        msg = f"{invoice_id}:{decision.strip().upper()}:{user['sub']}"
         return {"message": msg, "signature": sign_payload(msg, cfo_secret)}
 
     # ── STATIC FILE SERVING (Parts 2 Web Dashboard & 5 Mobile CFO App) ────

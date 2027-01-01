@@ -85,6 +85,50 @@ CREATE TABLE IF NOT EXISTS NOTIFICATIONS (
     timestamp TEXT NOT NULL
 );
 
+-- Bank accounts seen on paid / CFO-approved invoices (append-only history)
+CREATE TABLE IF NOT EXISTS VENDOR_ACCOUNTS (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    vendor_key TEXT NOT NULL,
+    account TEXT NOT NULL,
+    invoice_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    vendor_name TEXT NOT NULL DEFAULT '',
+    timestamp TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS trg_vendor_accounts_no_update
+BEFORE UPDATE ON VENDOR_ACCOUNTS
+BEGIN
+    SELECT RAISE(ABORT, 'IMMUTABLE_LOG_VIOLATION: VENDOR_ACCOUNTS rows cannot be updated');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_vendor_accounts_no_delete
+BEFORE DELETE ON VENDOR_ACCOUNTS
+BEGIN
+    SELECT RAISE(ABORT, 'IMMUTABLE_LOG_VIOLATION: VENDOR_ACCOUNTS rows cannot be deleted');
+END;
+
+-- Every invoice content that was ever HARD_LOCKed (append-only)
+CREATE TABLE IF NOT EXISTS HARD_LOCKS (
+    invoice_id TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    PRIMARY KEY (invoice_id, payload_hash)
+);
+CREATE TRIGGER IF NOT EXISTS trg_hard_locks_no_update
+BEFORE UPDATE ON HARD_LOCKS
+BEGIN
+    SELECT RAISE(ABORT, 'IMMUTABLE_LOG_VIOLATION: HARD_LOCKS rows cannot be updated');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_hard_locks_no_delete
+BEFORE DELETE ON HARD_LOCKS
+BEGIN
+    SELECT RAISE(ABORT, 'IMMUTABLE_LOG_VIOLATION: HARD_LOCKS rows cannot be deleted');
+END;
+
+-- Masked bank-change explanation shown to the CFO (latest analysis only)
+CREATE TABLE IF NOT EXISTS BANK_ALERTS (
+    invoice_id TEXT PRIMARY KEY,
+    note TEXT NOT NULL
+);
+
 -- Immutability triggers: block UPDATE and DELETE on log/audit tables
 CREATE TRIGGER IF NOT EXISTS trg_anomaly_logs_no_update
 BEFORE UPDATE ON ANOMALY_LOGS

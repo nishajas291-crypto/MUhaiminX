@@ -14,7 +14,7 @@ import sqlite3
 import threading
 from typing import Any, Iterator
 
-from muhaiminx import GENESIS_PREV_HASH, WipeMarker
+from muhaiminx import GENESIS_PREV_HASH, WipeMarker, extract_accounts, normalize_account
 
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
@@ -58,6 +58,9 @@ class MuhaiminXDatabase:
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
         self._seed_default_users()
+        self._backfill_vendor_accounts()
+        with self._tx() as conn:  # lock invoices that were HARD_LOCKed before this table existed
+            conn.execute("INSERT OR IGNORE INTO HARD_LOCKS SELECT id, hash FROM INVOICES WHERE status = 'HARD_LOCK'")
 
     def close(self) -> None:
         with self._lock:
@@ -123,6 +126,83 @@ class MuhaiminXDatabase:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    # ── VENDOR BANK ACCOUNTS ──────────────────────────────────────────────
+    @staticmethod
+    def vendor_key(vendor_id: object) -> str:
+        return "".join(c for c in str(vendor_id or "") if c.isprintable() and not c.isspace()).upper()
+
+    def known_account(self, vendor_id: str | None) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT account FROM VENDOR_ACCOUNTS WHERE vendor_key = ? ORDER BY seq DESC LIMIT 1",
+                (self.vendor_key(vendor_id),),
+            ).fetchone()
+            return row["account"] if row else None
+
+    @staticmethod
+    def name_key(name: object) -> str:
+        key = "".join(c for c in str(name or "").casefold() if c.isalnum())
+        return "" if key in ("unknownvendor", "unknown") else key
+
+    def known_account_by_name(self, vendor_name: str | None) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT account FROM VENDOR_ACCOUNTS WHERE vendor_name != '' AND vendor_name = ? ORDER BY seq DESC LIMIT 1",
+                (self.name_key(vendor_name),),
+            ).fetchone()
+            return row["account"] if row else None
+
+    def remember_account(
+        self, vendor_id: str | None, accounts: tuple[str, ...], invoice_id: str, source: str, vendor_name: str | None = None
+    ) -> None:
+        """Learn an account only when the invoice names exactly one."""
+        key = self.vendor_key(vendor_id)
+        if not key or len(accounts) != 1 or self.known_account(key) == normalize_account(accounts[0]):
+            return
+        with self._tx() as conn:
+            conn.execute(
+                "INSERT INTO VENDOR_ACCOUNTS (vendor_key, account, invoice_id, source, timestamp, vendor_name) VALUES (?, ?, ?, ?, ?, ?)",
+                (key, normalize_account(accounts[0]), invoice_id, source, _utc_now(), self.name_key(vendor_name)),
+            )
+
+    def _backfill_vendor_accounts(self) -> None:
+        """Seed account history from invoices that were already paid or approved before this feature."""
+        with self._lock:
+            if self._conn.execute("SELECT COUNT(*) FROM VENDOR_ACCOUNTS").fetchone()[0]:
+                return
+            rows = self._conn.execute(
+                "SELECT id, vendor_id, vendor, extracted_text FROM INVOICES "
+                "WHERE status IN ('PAID_VERIFIED', 'APPROVED') ORDER BY created_at"
+            ).fetchall()
+        for row in rows:
+            self.remember_account(row["vendor_id"], extract_accounts(row["extracted_text"] or ""), row["id"], "backfill", row["vendor"])
+
+    def record_hard_lock(self, invoice_id: str, payload_hash: str) -> None:
+        with self._tx() as conn:
+            conn.execute("INSERT OR IGNORE INTO HARD_LOCKS (invoice_id, payload_hash) VALUES (?, ?)", (invoice_id, payload_hash))
+
+    def was_hard_locked(self, invoice_id: str, payload_hash: str) -> bool:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT 1 FROM HARD_LOCKS WHERE invoice_id = ? AND payload_hash = ?", (invoice_id, payload_hash)
+            ).fetchone() is not None
+
+    def set_bank_alert(self, invoice_id: str, note: str | None) -> None:
+        with self._tx() as conn:
+            conn.execute("DELETE FROM BANK_ALERTS WHERE invoice_id = ?", (invoice_id,))
+            if note:
+                conn.execute("INSERT INTO BANK_ALERTS (invoice_id, note) VALUES (?, ?)", (invoice_id, note))
+
+    def was_cfo_approved(self, invoice_id: str) -> bool:
+        """True if the CFO ever approved this invoice ID (including a bulk duplicate record of it)."""
+        prefix = f"{invoice_id}~DUP"
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM APPROVALS WHERE decision = 'APPROVED' AND (invoice_id = ? OR substr(invoice_id, 1, ?) = ?)",
+                (invoice_id, len(prefix), prefix),
+            ).fetchone()
+            return row is not None
+
     # ── INVOICES ──────────────────────────────────────────────────────────
     def upsert_invoice(
         self,
@@ -169,19 +249,25 @@ class MuhaiminXDatabase:
 
     def get_invoice(self, invoice_id: str) -> dict[str, Any] | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM INVOICES WHERE id = ?", (invoice_id,)).fetchone()
+            row = self._conn.execute(
+                "SELECT i.*, b.note AS bank_alert FROM INVOICES i LEFT JOIN BANK_ALERTS b ON b.invoice_id = i.id "
+                "WHERE i.id = ?",
+                (invoice_id,),
+            ).fetchone()
             return dict(row) if row else None
 
     def list_invoices(self, *, status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         with self._lock:
             if status:
                 rows = self._conn.execute(
-                    "SELECT * FROM INVOICES WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+                    "SELECT i.*, b.note AS bank_alert FROM INVOICES i LEFT JOIN BANK_ALERTS b ON b.invoice_id = i.id "
+                    "WHERE i.status = ? ORDER BY i.created_at DESC LIMIT ?",
                     (status, limit),
                 ).fetchall()
             else:
                 rows = self._conn.execute(
-                    "SELECT * FROM INVOICES ORDER BY created_at DESC LIMIT ?",
+                    "SELECT i.*, b.note AS bank_alert FROM INVOICES i LEFT JOIN BANK_ALERTS b ON b.invoice_id = i.id "
+                    "ORDER BY i.created_at DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
             return [dict(r) for r in rows]
