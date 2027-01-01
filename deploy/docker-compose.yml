@@ -23,7 +23,7 @@ services:
       MUHAIMINX_DB_PATH: /data/muhaiminx.db
       MUHAIMINX_UPLOADS_DIR: /data/uploads
       MUHAIMINX_SIGNING_SECRET: ${MUHAIMINX_SIGNING_SECRET:-change-me-in-prod-hmac}
-      MUHAIMINX_CFO_SECRET: ${MUHAIMINX_CFO_SECRET:-change-me-in-prod-cfo}
+      MUHAIMINX_CFO_SECRET: ${MUHAIMINX_CFO_SECRET:-}
       MUHAIMINX_JWT_SECRET: ${MUHAIMINX_JWT_SECRET:-change-me-in-prod-jwt}
       DATABASE_URL: postgresql://muhaiminx:${POSTGRES_PASSWORD:-change-me-db}@postgres-primary:5432/muhaiminx
     volumes:
