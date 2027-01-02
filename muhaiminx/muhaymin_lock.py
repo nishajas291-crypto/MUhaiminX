@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from .config import GovernanceRules, detect_rule_drift
 from .ledger import AuditLedger
-from .invoice_labels import SUPPORTED_CURRENCIES, to_usd
+from .invoice_labels import SUPPORTED_CURRENCIES, is_credit_note, to_usd
 from .models import (
     CfoApprovalRequest,
     DecisionStatus,
@@ -290,6 +290,11 @@ class MuhayminLock:
         if self._is_vendor_blacklisted(vendor_id, vendor_name):
             hard_signals.append("VENDOR_BLACKLIST_HIT")
             notes.append(f"vendor '{vendor_id or vendor_name}' matched blacklist")
+
+        # A credit note is money owed back to the buyer, never a bill to pay
+        if is_credit_note(invoice.payload):
+            soft_signals.append("CREDIT_NOTE")
+            notes.append("this file contains a credit note, which must not be paid as an invoice")
 
         # 5. Extraction failure check
         if extraction_error is not None:
