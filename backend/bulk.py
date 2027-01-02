@@ -7,6 +7,9 @@ import io
 import json
 import re
 
+from .ocr import OcrError, ocr_available, ocr_image, ocr_pdf_pages
+
+IMAGE_TYPES = ("png", "jpg", "jpeg")
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_INVOICES = 500
 # "Invoice ID:" at the start of a line begins the next invoice
@@ -17,22 +20,39 @@ class BulkFileError(ValueError):
     """The whole file cannot be read (wrong type, broken, empty or too large)."""
 
 
-def split_invoices(filename: str, content: bytes) -> list[str]:
+class Invoices(list):
+    """The invoice payloads of one file. `scanned` is True when OCR was used."""
+
+    scanned = False
+
+
+def split_invoices(filename: str, content: bytes) -> Invoices:
     if len(content) > MAX_FILE_BYTES:
         raise BulkFileError("File is larger than 5 MB")
     ext = filename.lower().rsplit(".", 1)[-1]
+    scanned = False
     if ext == "pdf":
-        items = _split_text(_pdf_text(content))
+        text, scanned = _pdf_text(content)
+        items = _split_text(text)
+    elif ext in IMAGE_TYPES:
+        if not ocr_available():
+            raise BulkFileError("Photos cannot be read on this server (OCR is not installed)")
+        try:
+            items, scanned = _split_text(ocr_image(content)), True
+        except OcrError as exc:
+            raise BulkFileError(str(exc)) from exc
     elif ext in ("json", "csv", "txt"):
         text = content.decode("utf-8-sig", errors="replace")
         items = {"json": _split_json, "csv": _split_csv, "txt": _split_text}[ext](text)
     else:
-        raise BulkFileError("Upload a .pdf, .json, .txt or .csv file")
+        raise BulkFileError("Upload a .pdf, .png, .jpg, .json, .txt or .csv file")
     if not items:
         raise BulkFileError("No invoices found in the file")
     if len(items) > MAX_INVOICES:
         raise BulkFileError(f"More than {MAX_INVOICES} invoices in one file")
-    return items
+    result = Invoices(items)
+    result.scanned = scanned
+    return result
 
 
 def _split_json(text: str) -> list[str]:
@@ -87,21 +107,32 @@ def _split_text(text: str) -> list[str]:
     return [text[a:b].strip() for a, b in zip(starts, starts[1:] + [len(text)])]
 
 
-def _pdf_text(content: bytes) -> str:
+def _pdf_text(content: bytes) -> tuple[str, bool]:
+    """Return the PDF's text, and whether any page had to be read with OCR."""
     from pypdf import PdfReader  # handles compressed PDFs, which most real ones are
 
     try:
         reader = PdfReader(io.BytesIO(content))
-        parts = []
-        for page in reader.pages:
-            parts.append(page.extract_text() or "")
+        pages, notes, scans = [], [], []
+        for number, page in enumerate(reader.pages):
+            pages.append(page.extract_text() or "")
+            if not pages[-1].strip() and page.images:  # a picture of a page, not text
+                scans.append(number)
             for ref in page.get("/Annots") or []:  # comments can carry hidden instructions
                 note = ref.get_object().get("/Contents")
                 if note:
-                    parts.append(str(note))
+                    notes.append(str(note))
     except Exception as exc:
         raise BulkFileError("Could not read this PDF (damaged or password protected)") from exc
-    text = "\n".join(parts)
+    used_ocr = False
+    if scans and ocr_available():
+        try:
+            for number, text in ocr_pdf_pages(content, scans).items():
+                pages[number] = text
+                used_ocr = True
+        except OcrError as exc:
+            raise BulkFileError(str(exc)) from exc
+    text = "\n".join(pages + notes)
     if not text.strip():
-        raise BulkFileError("This PDF has no readable text (a scan or photo). OCR is not supported.")
-    return text
+        raise BulkFileError("This PDF has no readable text. Try a clearer scan.")
+    return text, used_ocr

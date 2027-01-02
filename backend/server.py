@@ -39,6 +39,7 @@ from muhaiminx import (
 
 from .gemini_planner import gemini_llm_callable, has_gemini_key
 from .ai_check import ai_review_flags, default_classifier
+from .ocr import SCAN_NOTE, SCAN_SIGNAL
 from .auth import (
     MFA_CHALLENGE_TTL_SECONDS,
     TokenService,
@@ -47,7 +48,7 @@ from .auth import (
     compute_mfa_code,
     verify_mfa_code,
 )
-from .bulk import MAX_FILE_BYTES, BulkFileError, split_invoices
+from .bulk import IMAGE_TYPES, MAX_FILE_BYTES, BulkFileError, split_invoices
 from .db import MuhaiminXDatabase
 from .notifications import NotificationHub
 from .text_extract import extract_text_from_bytes, parse_invoice_metadata
@@ -579,6 +580,8 @@ def create_app(
             auto_analyze = bool(body.get("auto_analyze", auto_analyze))
         elif file is not None:
             filename = file.filename or "upload.txt"
+            if filename.lower().rsplit(".", 1)[-1] in IMAGE_TYPES:
+                raise HTTPException(status_code=400, detail="Upload photos through /invoice/bulk")
             raw_bytes = await file.read()
             extracted_text = extract_text_from_bytes(filename, raw_bytes)
         elif payload is not None:
@@ -650,6 +653,9 @@ def create_app(
         # AI calls are slow, so run them side by side; decisions below stay one at a time
         with ThreadPoolExecutor(max_workers=4) as pool:
             ai_flags = list(pool.map(lambda text: ai_review_flags(text, classifier), items))
+
+        if items.scanned:  # OCR can misread, so a person must compare it with the original
+            ai_flags = [flags + ((SCAN_SIGNAL, SCAN_NOTE),) for flags in ai_flags]
 
         seen: dict[str, int] = {}
         results: list[dict[str, Any]] = []
