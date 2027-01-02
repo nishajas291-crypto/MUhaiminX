@@ -60,6 +60,7 @@ Automated B2B invoice pipelines face two competing risks:
 | Bank change together with an attack signal | BANK_ACCOUNT_CHANGED + attack | HARD_LOCK |
 | "Pay without verification" wording | PAYMENT_PRESSURE_LANGUAGE | STEP_UP_REVIEW |
 | Currency other than USD or AED | UNSUPPORTED_CURRENCY | STEP_UP_REVIEW |
+| Credit note | CREDIT_NOTE | STEP_UP_REVIEW (never auto-paid) |
 | Scanned or photographed invoice | SCANNED_DOCUMENT | STEP_UP_REVIEW (never auto-paid) |
 
 The CFO cap is set in USD. AED amounts are converted first (3.6725 AED = 1 USD, so about AED 18,362 = $5,000).
@@ -221,7 +222,7 @@ Every inspection returns deterministic JSON with these fields:
 | Web Dashboard | Vanilla HTML, CSS, JavaScript | Responsive SPA with SVG charts, theme toggle, SSE client |
 | Mobile CFO App | Progressive Web App (HTML/CSS/JS) | `manifest.json`, Service Worker (`sw.js`), HTML5 signature canvas |
 | OCR | Tesseract, `pypdfium2`, Pillow | Reads scans and photos (English) on the server |
-| Testing | pytest, HTTPX (`>=0.27.0`) | 156 automated unit, API, DB, and config tests |
+| Testing | pytest, HTTPX (`>=0.27.0`) | 160 automated unit, API, DB, and config tests |
 | Containers & Deployment | Docker (`python:3.13-slim`), Render, Railway, Vercel | Single-worker container default for SQLite & SSE consistency |
 | Cloud Reference Stack | Nginx, Kubernetes, Prometheus, Grafana | Blueprints under `deploy/` |
 
@@ -289,6 +290,7 @@ MUhaiminX/
 │   ├── test_currency.py          # USD/AED cap checks, other currencies
 │   ├── test_deploy_configs.py    # Render, Railway, Vercel & Dockerfile validation
 │   ├── test_injection_api.py     # Injection handling through the API
+│   ├── test_invoice_layouts.py   # Other layouts and credit notes
 │   ├── test_ledger.py            # Hash-chain tamper & deletion tests
 │   ├── test_muhaymin_lock.py     # Layer 2 governance, rule drift & collusion tests
 │   ├── test_ocr.py               # Scan and photo reading
@@ -509,7 +511,7 @@ Run the full test suite with:
 pytest
 ```
 
-Latest verified result: **156 passed** across 18 test modules:
+Latest verified result: **160 passed** across 19 test modules:
 
 | Test File | Coverage |
 | --- | --- |
@@ -531,6 +533,7 @@ Latest verified result: **156 passed** across 18 test modules:
 | `tests/test_currency.py` | Other currencies go to the CFO |
 | `tests/test_ocr.py` | Scanned PDF, PNG, JPG and WEBP reading |
 | `tests/test_pdf_upload.py` | Compressed PDFs and extra total labels |
+| `tests/test_invoice_layouts.py` | Layouts without simple labels; credit notes are never auto-paid |
 
 ---
 
