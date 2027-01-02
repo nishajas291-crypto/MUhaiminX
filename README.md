@@ -31,7 +31,7 @@ Dual-Layer AI Safety Agent for B2B Finance, combining cryptographic anomaly dete
 
 - These are seeded demo accounts with sample data only. Do not use them for real financial data.
 - **MFA login:** After entering the email and password, a 6-digit **Demo OTP** appears on screen and is filled in automatically. Just click Verify. No authenticator app is needed for the demo.
-- **Suggested test:** Upload an invoice, run analysis, then sign in as CFO to approve or reject it. Invoice lists, details, receipts and uploaded files are visible only after sign-in.
+- **Suggested test:** Sign in as **Finance**, upload an invoice, then sign in as **CFO** to approve or reject it. Only Finance can upload; only the CFO can approve. Invoice lists, details, receipts and uploaded files are visible only after sign-in.
 
 > **Core Invariants**
 >
@@ -52,13 +52,17 @@ Automated B2B invoice pipelines face two competing risks:
 ### Verified Decisions
 | Case | Signals | Decision |
 | --- | --- | --- |
-| Clean invoice, amount ≤ $5,000 | 0 | PAID_VERIFIED |
+| Clean text invoice, amount ≤ $5,000 | 0 | PAID_VERIFIED |
 | Encrypted data marked as AES-256 | 1: HIGH_ENTROPY | STEP_UP_REVIEW |
 | Unlabelled Base64 payload | 2: BASE64_STEGANOGRAPHY, HIGH_ENTROPY | HARD_LOCK |
 | Duplicate invoice ID | DUPLICATE_INVOICE_ID | STEP_UP_REVIEW |
 | Vendor bank account changed | BANK_ACCOUNT_CHANGED | STEP_UP_REVIEW |
 | Bank change together with an attack signal | BANK_ACCOUNT_CHANGED + attack | HARD_LOCK |
 | "Pay without verification" wording | PAYMENT_PRESSURE_LANGUAGE | STEP_UP_REVIEW |
+| Currency other than USD or AED | UNSUPPORTED_CURRENCY | STEP_UP_REVIEW |
+| Scanned or photographed invoice | SCANNED_DOCUMENT | STEP_UP_REVIEW (never auto-paid) |
+
+The CFO cap is set in USD. AED amounts are converted first (3.6725 AED = 1 USD, so about AED 18,362 = $5,000).
 
 ---
 
@@ -100,7 +104,11 @@ Automated B2B invoice pipelines face two competing risks:
 
 ### Bulk Upload
 
-`POST /invoice/bulk` accepts one `.pdf`, `.png`, `.jpg`, `.webp`, `.json`, `.txt` or `.csv` file (max 5 MB, 500 invoices) and checks each invoice separately. Scans and photos are read with Tesseract OCR (English) and always go to the CFO, never auto-paid. Password-protected PDFs are not supported.
+`POST /invoice/bulk` accepts one `.pdf`, `.png`, `.jpg`, `.webp`, `.json`, `.txt` or `.csv` file (max 5 MB, 500 invoices) and checks each invoice separately. Scans and photos are read with Tesseract OCR (English) and always go to the CFO, never auto-paid. Password-protected PDFs are not supported. Only Finance can upload.
+
+### UAE Tax Invoices
+
+Text PDFs with the labels `Tax Invoice Number`, `TRN`, `Supplier Name` and `Total Amount: AED ...` are read directly; the TRN is used as the vendor ID. This was tested with fictional demo invoices, not real company invoices. Unusual layouts may be missed.
 
 ### Platform Layer (`backend/`, `web/`, `mobile/`, `deploy/`)
 
@@ -117,7 +125,7 @@ Automated B2B invoice pipelines face two competing risks:
   - Hash-chain verification records `WIPED_0x000000` into `TAMPER_EVENTS` whenever tampering is detected.
 - **Responsive Web Dashboard (`web/`, served at `/`)**
   - 6 views: Analytics Dashboard (entropy timeline, decision distribution, signal breakdown, recent invoices), Invoice Upload (drag-and-drop plus 5 quick presets), Real-Time Anomaly Viewer (SSE stream, hash-chain verification, deep-dive inspector), Approval Workflow, Vendor Risk Profile, and User Roles & Audit Receipts.
-  - Dark/light theme toggle, mobile drawer navigation, role switcher preview, and MFA sign-in modal.
+  - Dark/light theme toggle, mobile drawer navigation and MFA sign-in.
 - **Mobile CFO PWA (`mobile/`, served at `/mobile/`)**
   - 7 screens: MFA Login, Pending Approvals, Invoice Details, Anomaly Signals, Approve/Reject Decision, Digital Signature (HTML5 canvas + HMAC-SHA256 computation), and Audit Trail Viewer.
   - Service Worker (`sw.js`) for offline-safe app shell caching, queued offline decision storage in `localStorage` with auto-sync on reconnect, and Web Push notification handling.
@@ -212,7 +220,8 @@ Every inspection returns deterministic JSON with these fields:
 | Security & Auth | `scrypt`, HMAC-SHA256, TOTP-like MFA | Zero-dependency signed bearer tokens (`MXJWT`) |
 | Web Dashboard | Vanilla HTML, CSS, JavaScript | Responsive SPA with SVG charts, theme toggle, SSE client |
 | Mobile CFO App | Progressive Web App (HTML/CSS/JS) | `manifest.json`, Service Worker (`sw.js`), HTML5 signature canvas |
-| Testing | pytest, HTTPX (`>=0.27.0`) | 107 automated unit, API, DB, and config tests |
+| OCR | Tesseract, `pypdfium2`, Pillow | Reads scans and photos (English) on the server |
+| Testing | pytest, HTTPX (`>=0.27.0`) | 153 automated unit, API, DB, and config tests |
 | Containers & Deployment | Docker (`python:3.13-slim`), Render, Railway, Vercel | Single-worker container default for SQLite & SSE consistency |
 | Cloud Reference Stack | Nginx, Kubernetes, Prometheus, Grafana | Blueprints under `deploy/` |
 
@@ -232,6 +241,7 @@ MUhaiminX/
 │   ├── db.py                     # Thread-safe SQLite repository & hash-chain verifier
 │   ├── gemini_planner.py         # Live Gemini planner call
 │   ├── notifications.py          # Thread-safe SSE NotificationHub
+│   ├── ocr.py                    # Reads scanned and photographed invoices
 │   ├── schema.sql                # Append-only SQLite schema & triggers
 │   ├── server.py                 # FastAPI app, REST/SSE routes, static mounts
 │   └── text_extract.py           # File text & invoice metadata extractor
@@ -264,6 +274,7 @@ MUhaiminX/
 │   ├── config.py                 # Whitelists, blacklists, SentinelConfig, GovernanceRules
 │   ├── crypta_sentinel.py        # Layer 1 entropy, stego, encoding & FP reduction
 │   ├── extractor.py              # Invoice extractor with optional decryptor hook
+│   ├── invoice_labels.py         # UAE tax invoice labels and AED conversion
 │   ├── ledger.py                 # Append-only hash-chained AuditLedger
 │   ├── models.py                 # Strict dataclasses, enums & DecisionResult schema
 │   ├── muhaymin_lock.py          # Layer 2 governance, collusion & CFO escalation
@@ -275,13 +286,18 @@ MUhaiminX/
 │   ├── test_bank_and_bulk.py     # Bank change, approval gaps, bulk upload
 │   ├── test_cli.py               # CLI command tests
 │   ├── test_crypta_sentinel.py   # Layer 1 detection & FP reduction tests
+│   ├── test_currency.py          # USD/AED cap checks, other currencies
 │   ├── test_deploy_configs.py    # Render, Railway, Vercel & Dockerfile validation
 │   ├── test_injection_api.py     # Injection handling through the API
 │   ├── test_ledger.py            # Hash-chain tamper & deletion tests
 │   ├── test_muhaymin_lock.py     # Layer 2 governance, rule drift & collusion tests
+│   ├── test_ocr.py               # Scan and photo reading
 │   ├── test_part2_5_6_assets.py  # Web, mobile PWA & cloud config asset tests
 │   ├── test_part3_api.py         # FastAPI endpoint & RBAC tests
-│   └── test_part4_db.py          # SQLite schema, scrypt & trigger tests
+│   ├── test_part4_db.py          # SQLite schema, scrypt & trigger tests
+│   ├── test_rbac.py              # Role permissions
+│   ├── test_uae_labels.py        # UAE tax invoice labels
+│   └── test_upload_roles.py      # Finance-only upload
 ├── tools/                        # Accuracy test, AI check test, test-file generator
 ├── vendor_master.example.json    # Optional known vendor accounts
 ├── .dockerignore
@@ -311,6 +327,7 @@ MUhaiminX/
 
 - Python `3.11+` (container images use Python `3.13-slim`)
 - `pip`
+- Tesseract, only for reading scans and photos (`apt-get install tesseract-ocr`; the Docker image includes it)
 
 ### Steps
 
@@ -361,9 +378,11 @@ Never commit real secrets or API keys. Set strong random values in production.
 
 ### Current Security Limits
 
-- `/anomalies`, `/approvals`, `/analytics`, `/notifications` (including the stream), `/audit/*`, `/metrics` and vendor risk are readable without sign-in.
-- `/invoice/upload`, `/invoice/bulk` and `/agent/analyze` do not require sign-in.
+- `/health` and `/metrics` are readable without sign-in. Other data endpoints need sign-in.
+- Only Finance can call `/invoice/upload`, `/invoice/bulk` and `/agent/analyze`; only the CFO can approve.
 - The Demo OTP is returned by the login response, so it is not a real second factor.
+- CORS allows any origin.
+- OCR reads English only and can misread, so a person checks every scanned invoice.
 
 ---
 
@@ -433,12 +452,12 @@ Routes defined in `backend/server.py`:
 | `POST` | `/auth/mfa/verify` | Verifies 6-digit MFA code and issues signed bearer session token |
 | `GET` | `/auth/me` | Returns authenticated user claims |
 | `GET` | `/users` | Lists RBAC user accounts (excluding password hashes and MFA secrets) |
-| `POST` | `/invoice/upload` | Accepts multipart file upload or JSON payload, extracts text/metadata, stores invoice, optionally runs analysis (`auto_analyze`) |
-| `POST` | `/agent/analyze` | Runs `CryptaSentinel` + `MuhayminLock` on a payload or stored `invoice_id`, adds a Live Gemini `AgentPlanner` investigation plan (never decides), persists logs/receipts, emits SSE events |
+| `POST` | `/invoice/upload` | Accepts multipart file upload or JSON payload, extracts text/metadata, stores invoice, optionally runs analysis (`auto_analyze`). Finance only |
+| `POST` | `/agent/analyze` | Runs `CryptaSentinel` + `MuhayminLock` on a payload or stored `invoice_id`, adds a Live Gemini `AgentPlanner` investigation plan (never decides), persists logs/receipts, emits SSE events. Finance only |
 | `GET` | `/invoice/{invoice_id}` | Returns invoice record, anomaly logs, approvals, receipts, and vendor risk profile (sign-in required) |
 | `POST` | `/cfo/approve` | Records digitally signed `APPROVED` / `REJECTED` decision (blocks approving `HARD_LOCK` with HTTP `409`) |
-| `POST` | `/invoice/bulk` | Splits one file into invoices and checks each one |
-| `GET` | `/cfo/sign-helper` | Returns the CFO signature for a decision (CFO/Admin sign-in) |
+| `POST` | `/invoice/bulk` | Splits one file into invoices and checks each one (Finance only) |
+| `GET` | `/cfo/sign-helper` | Returns the CFO signature for a decision (CFO only) |
 | `GET` | `/analytics` | Returns totals, status breakdown, signal counts, entropy timeline, top vendors, and chain integrity |
 | `GET` | `/vendor/{vendor_id}/risk` | Returns deterministic vendor risk score (`0–100`), tier, signal breakdown, and recent invoices |
 | `GET` | `/invoices` | Lists invoices (optional `?status=` and `?limit=`; sign-in required) |
@@ -489,7 +508,7 @@ Run the full test suite with:
 pytest
 ```
 
-Latest verified result: **107 passed** across 12 test modules:
+Latest verified result: **153 passed** across 17 test modules:
 
 | Test File | Coverage |
 | --- | --- |
@@ -505,6 +524,11 @@ Latest verified result: **107 passed** across 12 test modules:
 | `tests/test_part3_api.py` | Health, metrics, upload/analyze/inspect, vendor risk, RBAC, hard-lock approval guard, analytics, notifications |
 | `tests/test_part4_db.py` | Required SQLite tables, `scrypt` hashing, append-only triggers, tamper event logging |
 | `tests/test_deploy_configs.py` | `render.yaml`, `railway.json`, `vercel.json`, root `Dockerfile`, Vercel ASGI entrypoint |
+| `tests/test_rbac.py` | What each role can and cannot do |
+| `tests/test_upload_roles.py` | Only Finance can upload; others get HTTP `403` |
+| `tests/test_uae_labels.py` | UAE tax invoice labels and AED amounts |
+| `tests/test_currency.py` | Other currencies go to the CFO |
+| `tests/test_ocr.py` | Scanned PDF, PNG, JPG and WEBP reading |
 
 ---
 
@@ -513,11 +537,12 @@ Latest verified result: **107 passed** across 12 test modules:
 Planned improvements based on the current codebase:
 
 - [ ] Wire `backend/db.py` directly to PostgreSQL HA (`DATABASE_URL`) so deployments can run against the schema in `deploy/postgres_schema.sql` with multi-worker scaling.
-- [ ] Extend sign-in and role checks to the remaining open API endpoints for production deployments.
+- [ ] Authenticator-app MFA instead of the on-screen demo code.
+- [ ] Arabic and better photo OCR.
 - [ ] Enforce `CORS` allowlist configuration via environment variable instead of wildcard `*`.
 - [ ] Expand the live Gemini planner with additional provider failover while keeping the strict JSON validator and offline rule-based fallback.
 - [ ] Add richer step-by-step planner trace visualisation in the web dashboard.
-- [ ] Replace lightweight regex PDF extraction in `backend/text_extract.py` with a full PDF parsing library.
+- [ ] Use the full PDF parser of bulk upload in `/invoice/upload` too, replacing its lightweight regex extraction.
 - [ ] Add PWA icon assets referenced by `mobile/manifest.json`.
 - [ ] Add a `.env.example` file and GitHub Actions CI workflow running `pytest` on pull requests.
 
