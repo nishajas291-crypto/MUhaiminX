@@ -35,7 +35,7 @@ def picture(kind: str) -> bytes:
 
 
 @needs_tesseract
-@pytest.mark.parametrize("name,kind", [("scan.pdf", "PDF"), ("photo.png", "PNG"), ("photo.jpg", "JPEG")])
+@pytest.mark.parametrize("name,kind", [("scan.pdf", "PDF"), ("photo.png", "PNG"), ("photo.jpg", "JPEG"), ("photo.webp", "WEBP")])
 def test_scan_is_read_and_sent_to_cfo(client, name, kind):
     res = client.post("/invoice/bulk", files={"file": (name, picture(kind))}, data={"auto_sign": "true"},
                       headers=auth_headers(client, "finance"))
