@@ -21,7 +21,7 @@
     audit: "Audit Trail Viewer",
   };
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const fmtMoney = (n) => `$${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const fmtMoney = (n, cur) => `${!cur || cur === "USD" ? "$" : esc(cur) + " "}${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   // Register Service Worker for offline-safe mode
   if ("serviceWorker" in navigator) {
@@ -156,7 +156,7 @@
               <strong>${esc(inv.id)}</strong>
               <span class="m-badge ${inv.status}">${inv.status}</span>
             </div>
-            <div class="muted" style="margin:4px 0">${esc(inv.vendor)} · <strong>${fmtMoney(inv.amount)}</strong></div>
+            <div class="muted" style="margin:4px 0">${esc(inv.vendor)} · <strong>${fmtMoney(inv.amount, inv.currency)}</strong></div>
             ${inv.bank_alert ? `<div><strong>⚠ ${esc(inv.bank_alert)}</strong></div>` : ""}
             <div style="font-size:0.74rem;color:var(--accent)">Tap to review details &amp; sign →</div>
           </div>`
@@ -191,7 +191,7 @@
       <div class="m-section-head"><h2>${esc(inv.id)}</h2><span class="m-badge ${inv.status}">${inv.status}</span></div>
       <div class="m-kv"><span>Vendor</span><strong>${esc(inv.vendor)}</strong></div>
       <div class="m-kv"><span>Vendor ID</span><code>${esc(inv.vendor_id || "—")}</code></div>
-      <div class="m-kv"><span>Amount</span><strong>${fmtMoney(inv.amount)} ${esc(inv.currency)}</strong></div>
+      <div class="m-kv"><span>Amount</span><strong>${fmtMoney(inv.amount, inv.currency)} ${esc(inv.currency)}</strong></div>
       <div class="m-kv"><span>Vendor Risk</span><strong>${risk ? `${risk.risk_score}/100 (${risk.risk_tier})` : "—"}</strong></div>
       <div class="m-kv"><span>SHA-256 Hash</span><code>${(inv.hash || "").slice(0, 24)}…</code></div>
       ${inv.bank_alert ? `<div class="m-kv"><span>Bank check</span><strong>⚠ ${esc(inv.bank_alert)}</strong></div>` : ""}`;
@@ -204,7 +204,7 @@
         ${(latest.signals || []).map((s) => `<span class="m-chip">${esc(s)}</span>`).join("") || `<span class="muted">No anomaly signals recorded.</span>`}
       </div>`;
 
-    $("m-decision-summary").textContent = `${inv.id} — ${inv.vendor} (${fmtMoney(inv.amount)}) [${inv.status}]`;
+    $("m-decision-summary").textContent = `${inv.id} — ${inv.vendor} (${fmtMoney(inv.amount, inv.currency)}) [${inv.status}]`;
     const noApprove = inv.status === "HARD_LOCK" || state.user?.role !== "CFO";
     $("m-choose-approve").disabled = noApprove;
     $("m-choose-approve").style.opacity = noApprove ? "0.45" : "1";
@@ -212,7 +212,7 @@
     $("m-sig-decision-row").classList.add("hidden");
     resetSigStatus();
     state.chosenDecision = inv.status === "HARD_LOCK" ? "REJECTED" : "APPROVED";
-    $("m-sig-subtitle").textContent = `Sign for ${inv.id} (${fmtMoney(inv.amount)})`;
+    $("m-sig-subtitle").textContent = `Sign for ${inv.id} (${fmtMoney(inv.amount, inv.currency)})`;
     updateSigDecisionUI();
     goTo("details");
   }
@@ -222,7 +222,7 @@
     if (!state.selectedInvoice) return showBanner("Select an invoice first.", "WARNING");
     if (state.selectedInvoice.status === "HARD_LOCK") return showBanner("HARD_LOCK invoices can only be rejected.", "CRITICAL");
     state.chosenDecision = "APPROVED";
-    $("m-sig-subtitle").textContent = `Sign to APPROVE ${state.selectedInvoice.id} (${fmtMoney(state.selectedInvoice.amount)})`;
+    $("m-sig-subtitle").textContent = `Sign to APPROVE ${state.selectedInvoice.id} (${fmtMoney(state.selectedInvoice.amount, state.selectedInvoice.currency)})`;
     goTo("signature");
   });
   $("m-choose-reject").addEventListener("click", () => {
@@ -344,7 +344,7 @@
       return;
     }
     state.chosenDecision = "APPROVED";
-    $("m-sig-subtitle").textContent = `Sign to APPROVE ${state.selectedInvoice.id} (${fmtMoney(state.selectedInvoice.amount)})`;
+    $("m-sig-subtitle").textContent = `Sign to APPROVE ${state.selectedInvoice.id} (${fmtMoney(state.selectedInvoice.amount, state.selectedInvoice.currency)})`;
     await computeHmacSignature();
   });
 
