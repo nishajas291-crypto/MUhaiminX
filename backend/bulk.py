@@ -9,7 +9,7 @@ import re
 
 from .ocr import OcrError, ocr_available, ocr_image, ocr_pdf_pages
 
-IMAGE_TYPES = ("png", "jpg", "jpeg")
+IMAGE_TYPES = ("png", "jpg", "jpeg", "webp")
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_INVOICES = 500
 # "Invoice ID:" at the start of a line begins the next invoice
@@ -45,7 +45,7 @@ def split_invoices(filename: str, content: bytes) -> Invoices:
         text = content.decode("utf-8-sig", errors="replace")
         items = {"json": _split_json, "csv": _split_csv, "txt": _split_text}[ext](text)
     else:
-        raise BulkFileError("Upload a .pdf, .png, .jpg, .json, .txt or .csv file")
+        raise BulkFileError("Upload a .pdf, .png, .jpg, .webp, .json, .txt or .csv file")
     if not items:
         raise BulkFileError("No invoices found in the file")
     if len(items) > MAX_INVOICES:
