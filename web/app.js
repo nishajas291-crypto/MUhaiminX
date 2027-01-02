@@ -436,7 +436,7 @@
     btn.addEventListener("click", () => {
       const p = presets[btn.dataset.preset];
       $("invoice-file").value = "";
-      $("dropzone-label").textContent = "Drop invoice file (.pdf, .png, .jpg, .json, .txt, .csv) or click to browse";
+      $("dropzone-label").textContent = "Drop invoice file (.pdf, .png, .jpg, .webp, .json, .txt, .csv) or click to browse";
       $("up-invoice-id").value = p.id + "-" + Math.floor(Math.random() * 90 + 10);
       $("up-vendor-id").value = p.vid;
       $("up-vendor-name").value = p.vname;
@@ -469,7 +469,7 @@
     const res = await fetch("/invoice/bulk", { method: "POST", headers: authHeaders(), body: formData });
     const data = await readJson(res);
     fileInput.value = "";
-    $("dropzone-label").textContent = "Drop invoice file (.pdf, .png, .jpg, .json, .txt, .csv) or click to browse";
+    $("dropzone-label").textContent = "Drop invoice file (.pdf, .png, .jpg, .webp, .json, .txt, .csv) or click to browse";
 
     const s = data.summary;
     const worst = s.HARD_LOCK ? "HARD_LOCK" : s.STEP_UP_REVIEW ? "STEP_UP_REVIEW" : "PAID_VERIFIED";
@@ -531,7 +531,7 @@
     const file = fileInput.files[0];
     const overrides = ["up-invoice-id", "up-vendor-id", "up-vendor-name", "up-amount"].some((id) => $(id).value.trim());
     // Any .json/.csv/.txt/.pdf file may hold several invoices; manual override fields mean a single invoice
-    if (file && !overrides && /\.(json|csv|txt|pdf|png|jpe?g)$/i.test(file.name)) return runBulk(file);
+    if (file && !overrides && /\.(json|csv|txt|pdf|png|jpe?g|webp)$/i.test(file.name)) return runBulk(file);
 
     const formData = new FormData();
     if (fileInput.files[0]) formData.append("file", fileInput.files[0]);
@@ -558,7 +558,7 @@
     });
     const anData = await readJson(anRes);
     fileInput.value = ""; // never let an old file silently replace the next textarea payload
-    $("dropzone-label").textContent = "Drop invoice file (.pdf, .png, .jpg, .json, .txt, .csv) or click to browse";
+    $("dropzone-label").textContent = "Drop invoice file (.pdf, .png, .jpg, .webp, .json, .txt, .csv) or click to browse";
     $("upload-result-json").textContent = JSON.stringify(anData.decision, null, 2);
     const pill = $("upload-status-pill");
     pill.textContent = anData.decision.status;
