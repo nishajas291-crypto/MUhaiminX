@@ -583,7 +583,18 @@ def create_app(
             if filename.lower().rsplit(".", 1)[-1] in IMAGE_TYPES:
                 raise HTTPException(status_code=400, detail="Upload photos through /invoice/bulk")
             raw_bytes = await file.read()
-            extracted_text = extract_text_from_bytes(filename, raw_bytes)
+            if filename.lower().endswith(".pdf"):  # same reader as bulk: most real PDFs are compressed
+                try:
+                    items = split_invoices(filename, raw_bytes)
+                except BulkFileError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                if items.scanned:
+                    raise HTTPException(status_code=400, detail="Upload scans through /invoice/bulk")
+                if len(items) != 1:
+                    raise HTTPException(status_code=400, detail="This file has several invoices; use /invoice/bulk")
+                extracted_text = items[0]
+            else:
+                extracted_text = extract_text_from_bytes(filename, raw_bytes)
         elif payload is not None:
             extracted_text = payload
             raw_bytes = payload.encode("utf-8")
