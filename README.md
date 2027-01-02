@@ -100,7 +100,7 @@ Automated B2B invoice pipelines face two competing risks:
 
 ### Bulk Upload
 
-`POST /invoice/bulk` accepts one `.pdf`, `.png`, `.jpg`, `.json`, `.txt` or `.csv` file (max 5 MB, 500 invoices) and checks each invoice separately. Scans and photos are read with Tesseract OCR (English) and always go to the CFO, never auto-paid. Password-protected PDFs are not supported.
+`POST /invoice/bulk` accepts one `.pdf`, `.png`, `.jpg`, `.webp`, `.json`, `.txt` or `.csv` file (max 5 MB, 500 invoices) and checks each invoice separately. Scans and photos are read with Tesseract OCR (English) and always go to the CFO, never auto-paid. Password-protected PDFs are not supported.
 
 ### Platform Layer (`backend/`, `web/`, `mobile/`, `deploy/`)
 
