@@ -558,7 +558,7 @@ class MuhaiminXDatabase:
     def get_analytics(self) -> dict[str, Any]:
         with self._lock:
             status_rows = self._conn.execute(
-                "SELECT status, COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM INVOICES GROUP BY status"
+                "SELECT status, COUNT(*) AS cnt, COALESCE(SUM(CASE WHEN currency = 'AED' THEN amount / 3.6725 ELSE amount END), 0) AS total FROM INVOICES GROUP BY status"
             ).fetchall()
             by_status = {r["status"]: {"count": r["cnt"], "total_amount": round(float(r["total"]), 2)} for r in status_rows}
             total_invoices = sum(v["count"] for v in by_status.values())
@@ -586,7 +586,7 @@ class MuhaiminXDatabase:
             vendor_rows = self._conn.execute(
                 """
                 SELECT COALESCE(vendor_id, vendor) AS vid, MAX(vendor) AS vname, COUNT(*) AS cnt,
-                       SUM(amount) AS total,
+                       SUM(CASE WHEN currency = 'AED' THEN amount / 3.6725 ELSE amount END) AS total,
                        SUM(CASE WHEN status IN ('HARD_LOCK') THEN 1 ELSE 0 END) AS hard_locks,
                        SUM(CASE WHEN status IN ('STEP_UP_REVIEW') THEN 1 ELSE 0 END) AS reviews
                 FROM INVOICES
@@ -647,7 +647,7 @@ class MuhaiminXDatabase:
         hard_locks = sum(1 for r in inv_rows if r["status"] == "HARD_LOCK")
         reviews = sum(1 for r in inv_rows if r["status"] == "STEP_UP_REVIEW")
         rejected = sum(1 for r in inv_rows if r["status"] == "REJECTED")
-        total_volume = round(sum(float(r["amount"]) for r in inv_rows), 2)
+        total_volume = round(sum(float(r["amount"]) / (3.6725 if r["currency"] == "AED" else 1) for r in inv_rows), 2)
         avg_entropy = (
             round(sum(float(a["entropy"]) for a in anomalies) / len(anomalies), 4) if anomalies else 0.0
         )

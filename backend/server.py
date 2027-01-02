@@ -290,7 +290,7 @@ def create_app(
                 invoice_id=record_id,
                 severity="CRITICAL",
                 title=f"HARD_LOCK: {record_id}",
-                message=f"{eff_vendor} (${eff_amount:,.2f}) locked. Signals: {', '.join(decision_dict['signals_detected'])}",
+                message=f"{eff_vendor} ({eff_currency} {eff_amount:,.2f}) locked. Signals: {', '.join(decision_dict['signals_detected'])}",
                 target_role="CFO",
             )
         elif decision_dict["status"] == DecisionStatus.STEP_UP_REVIEW.value:
@@ -298,7 +298,7 @@ def create_app(
                 invoice_id=record_id,
                 severity="WARNING",
                 title=f"CFO Review Required: {record_id}",
-                message=f"{eff_vendor} (${eff_amount:,.2f}) escalated. Signals: {', '.join(decision_dict['signals_detected']) or 'REVIEW'}",
+                message=f"{eff_vendor} ({eff_currency} {eff_amount:,.2f}) escalated. Signals: {', '.join(decision_dict['signals_detected']) or 'REVIEW'}",
                 target_role="CFO",
             )
         elif not chain_state["intact"]:
@@ -550,7 +550,7 @@ def create_app(
         vendor_id: str | None = Form(default=None),
         vendor: str | None = Form(default=None),
         amount: float | None = Form(default=None),
-        currency: str = Form(default="USD"),
+        currency: str | None = Form(default=None),
         payload: str | None = Form(default=None),
         auto_analyze: bool = Form(default=False),
         user: dict[str, Any] = Depends(can_upload),
