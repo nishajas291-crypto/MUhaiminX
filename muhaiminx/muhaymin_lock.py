@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from .config import GovernanceRules, detect_rule_drift
 from .ledger import AuditLedger
-from .invoice_labels import to_usd
+from .invoice_labels import SUPPORTED_CURRENCIES, to_usd
 from .models import (
     CfoApprovalRequest,
     DecisionStatus,
@@ -318,6 +318,10 @@ class MuhayminLock:
                     f"vendor_name mismatch (got '{extracted.vendor_name}', expected '{invoice.expected_vendor_name}')"
                 )
 
+            if extracted.currency.strip().upper() not in SUPPORTED_CURRENCIES:
+                soft_signals.append("UNSUPPORTED_CURRENCY")
+                notes.append(f"currency '{extracted.currency}' cannot be checked against the USD cap")
+
             usd = to_usd(extracted.amount, extracted.currency)
 
             # CFO cap validation (default > $5,000 -> STEP_UP_REVIEW, never HARD_LOCK solely due to amount)
@@ -400,7 +404,7 @@ class MuhayminLock:
         else:
             recommended = DecisionStatus.PAID_VERIFIED
             reason = (
-                f"MuhayminLock verified payout of ${extracted.amount:,.2f} {extracted.currency} "
+                f"MuhayminLock verified payout of {extracted.currency} {extracted.amount:,.2f} "
                 f"to {extracted.vendor_name} ({extracted.vendor_id})."
                 if extracted is not None
                 else "MuhayminLock governance checks passed."

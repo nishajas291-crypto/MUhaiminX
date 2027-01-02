@@ -6,6 +6,8 @@ import re
 
 # UAE dirham is pegged to the US dollar; policy limits are written in USD
 AED_PER_USD = 3.6725
+# Currencies the CFO cap can be checked in; anything else goes to the CFO
+SUPPORTED_CURRENCIES = ("USD", "AED")
 
 _ID_RE = re.compile(
     r"^[ \t]*(?:tax[ \t]+)?invoice[ \t_\-]*(?:id|no\b\.?|number|#|ref(?:erence)?\b)[ \t]*[:#\-]?[ \t]*(\S*\d\S*)",
