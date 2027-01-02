@@ -20,7 +20,8 @@ _TRN_RE = re.compile(
 )
 _TOTAL_RE = re.compile(
     r"^[ \t]*(?:grand[ \t]+total|total[ \t]+amount(?:[ \t]+(?:due|payable))?|amount[ \t]+(?:due|payable)|"
-    r"net[ \t]+payable|total[ \t]+payable|total[ \t]*(?:incl\.?|including)[ \t]*vat|total[ \t]+due|total|amount|payout)"
+    r"net[ \t]+payable|total[ \t]+payable|total[ \t]*(?:incl\.?|including)[ \t]*vat|total[ \t]+due|net[ \t]+amount|total|amount|payout)"
+    r"(?:[ \t]*\((?:incl|inc\.|including)[^)\n]*\))?"
     r"[ \t]*(?:\((AED|USD)\))?[ \t]*[:\-]?[ \t]*(AED|USD|Dhs?\.?)?[ \t]*([0-9][0-9,]*(?:\.[0-9]+)?)[ \t]*(AED|USD|Dhs?\.?)?[ \t]*$",
     re.IGNORECASE | re.MULTILINE,
 )
