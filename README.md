@@ -221,7 +221,7 @@ Every inspection returns deterministic JSON with these fields:
 | Web Dashboard | Vanilla HTML, CSS, JavaScript | Responsive SPA with SVG charts, theme toggle, SSE client |
 | Mobile CFO App | Progressive Web App (HTML/CSS/JS) | `manifest.json`, Service Worker (`sw.js`), HTML5 signature canvas |
 | OCR | Tesseract, `pypdfium2`, Pillow | Reads scans and photos (English) on the server |
-| Testing | pytest, HTTPX (`>=0.27.0`) | 153 automated unit, API, DB, and config tests |
+| Testing | pytest, HTTPX (`>=0.27.0`) | 156 automated unit, API, DB, and config tests |
 | Containers & Deployment | Docker (`python:3.13-slim`), Render, Railway, Vercel | Single-worker container default for SQLite & SSE consistency |
 | Cloud Reference Stack | Nginx, Kubernetes, Prometheus, Grafana | Blueprints under `deploy/` |
 
@@ -295,6 +295,7 @@ MUhaiminX/
 │   ├── test_part2_5_6_assets.py  # Web, mobile PWA & cloud config asset tests
 │   ├── test_part3_api.py         # FastAPI endpoint & RBAC tests
 │   ├── test_part4_db.py          # SQLite schema, scrypt & trigger tests
+│   ├── test_pdf_upload.py        # Compressed PDF reading
 │   ├── test_rbac.py              # Role permissions
 │   ├── test_uae_labels.py        # UAE tax invoice labels
 │   └── test_upload_roles.py      # Finance-only upload
@@ -508,7 +509,7 @@ Run the full test suite with:
 pytest
 ```
 
-Latest verified result: **153 passed** across 17 test modules:
+Latest verified result: **156 passed** across 18 test modules:
 
 | Test File | Coverage |
 | --- | --- |
@@ -529,6 +530,7 @@ Latest verified result: **153 passed** across 17 test modules:
 | `tests/test_uae_labels.py` | UAE tax invoice labels and AED amounts |
 | `tests/test_currency.py` | Other currencies go to the CFO |
 | `tests/test_ocr.py` | Scanned PDF, PNG, JPG and WEBP reading |
+| `tests/test_pdf_upload.py` | Compressed PDFs and extra total labels |
 
 ---
 
