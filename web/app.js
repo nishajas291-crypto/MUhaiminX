@@ -10,7 +10,7 @@
 
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const fmtMoney = (n) => `$${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const fmtMoney = (n, cur) => `${!cur || cur === "USD" ? "$" : esc(cur) + " "}${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const shortHash = (h) => (h ? `${h.slice(0, 10)}…${h.slice(-6)}` : "—");
   const fmtTime = (t) => (t ? new Date(t).toLocaleString() : "—");
 
@@ -223,7 +223,7 @@
       .slice(0, 8)
       .map(
         (inv) => `<tr data-inv="${esc(inv.id)}">
-          <td><strong>${esc(inv.id)}</strong></td><td>${esc(inv.vendor)}</td><td>${fmtMoney(inv.amount)}</td>
+          <td><strong>${esc(inv.id)}</strong></td><td>${esc(inv.vendor)}</td><td>${fmtMoney(inv.amount, inv.currency)}</td>
           <td><span class="status-badge status-${inv.status}">${inv.status}</span></td>
         </tr>`
       )
@@ -288,7 +288,7 @@
               <strong>${esc(inv.id)} — ${esc(inv.vendor)}</strong>
               <span class="status-badge status-${inv.status}">${inv.status}</span>
             </div>
-            <div class="muted">Amount: <strong>${fmtMoney(inv.amount)}</strong> · Vendor ID: ${esc(inv.vendor_id || "—")}</div>
+            <div class="muted">Amount: <strong>${fmtMoney(inv.amount, inv.currency)}</strong> · Vendor ID: ${esc(inv.vendor_id || "—")}</div>
             ${inv.bank_alert ? `<div><strong>⚠ ${esc(inv.bank_alert)}</strong></div>` : ""}
             <div class="approval-actions">
               ${
