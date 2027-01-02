@@ -529,9 +529,8 @@
 
   async function submitUpload() {
     const file = fileInput.files[0];
-    const overrides = ["up-invoice-id", "up-vendor-id", "up-vendor-name", "up-amount"].some((id) => $(id).value.trim());
-    // Any .json/.csv/.txt/.pdf file may hold several invoices; manual override fields mean a single invoice
-    if (file && !overrides && /\.(json|csv|txt|pdf|png|jpe?g|webp)$/i.test(file.name)) return runBulk(file);
+    // A file is always read on its own: the boxes below are only for pasted text and never override a file
+    if (file && /\.(json|csv|txt|pdf|png|jpe?g|webp)$/i.test(file.name)) return runBulk(file);
 
     const formData = new FormData();
     if (fileInput.files[0]) formData.append("file", fileInput.files[0]);
