@@ -8,6 +8,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MUHAIMINX_DB_PATH=/app/data/muhaiminx.db \
     MUHAIMINX_UPLOADS_DIR=/app/data/uploads
 
+# Tesseract reads scanned and photographed invoices
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
 # Create non-root runtime user and writable data directory
 RUN addgroup --system muhaiminx && adduser --system --ingroup muhaiminx muhaiminx \
     && mkdir -p /app/data/uploads && chown -R muhaiminx:muhaiminx /app/data
